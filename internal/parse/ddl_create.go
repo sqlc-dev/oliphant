@@ -1273,7 +1273,8 @@ func (p *parser) parseCreateGenericOptions() []*ast.Node {
 func (p *parser) parseGenericOptionElem() *ast.Node {
 	tok := p.peek()
 	name := p.colLabel()
-	return makeDefElem(name, nStr(p.sconst()), tok.Start)
+	atok := p.peek()
+	return withArgLocation(makeDefElem(name, nStr(p.sconst()), tok.Start), atok.Start)
 }
 
 // parseCreateSeqStmt is gram.y's CreateSeqStmt; CREATE OptTemp consumed,

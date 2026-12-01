@@ -11,17 +11,44 @@ import (
 // whitespace containing at least one newline (scan.l: {quotecontinue}). It
 // returns the position just past the continuation quote, or ok=false with
 // everything thrown back (yyless(0)).
+//
+// "--" comments count as that whitespace (scan.l: non_newline_whitespace is
+// {non_newline_space}|{comment}, special_whitespace is
+// {space}+|{comment}{newline}) — always, even when comments are returned as
+// tokens; C-style comments never do.
 func (s *Scanner) quoteContinues(afterQuote int) (int, bool) {
 	in := s.input
 	n := len(in)
+	skipComment := func(i int) int {
+		for i < n && !isNewline(in[i]) {
+			i++
+		}
+		return i
+	}
 	i := afterQuote
-	for i < n && isNonNewlineSpace(in[i]) {
-		i++
+	for i < n {
+		if isNonNewlineSpace(in[i]) {
+			i++
+		} else if in[i] == '-' && i+1 < n && in[i+1] == '-' {
+			i = skipComment(i)
+		} else {
+			break
+		}
 	}
 	if i < n && isNewline(in[i]) {
 		i++
-		for i < n && isSpace(in[i]) {
-			i++
+		for i < n {
+			if isSpace(in[i]) {
+				i++
+			} else if in[i] == '-' && i+1 < n && in[i+1] == '-' {
+				i = skipComment(i)
+				if i >= n {
+					break // {comment}{newline}: no newline, no match
+				}
+				i++
+			} else {
+				break
+			}
 		}
 		if i < n && in[i] == '\'' {
 			return i + 1, true

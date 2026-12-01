@@ -134,7 +134,14 @@ func (c *compiler) compileDoStmt(stmt *ast.DoStmt) *plFunction {
 			language = elem.Arg.GetString_().GetSval()
 		}
 	}
-	_ = haveSource
+	if !haveSource {
+		// libpg_query 18.1.0 (#363): an error instead of an assertion.
+		panic(&compileError{
+			Message:  "no inline code specified",
+			Filename: "pg_query_parse_plpgsql.c",
+			Funcname: "compile_do_stmt",
+		})
+	}
 
 	if language != "plpgsql" {
 		return &plFunction{}
@@ -227,6 +234,7 @@ func (c *compiler) compileCreateFunctionStmt(stmt *ast.CreateFunctionStmt) *plFu
 	}
 
 	procSource := ""
+	haveSource := false
 	language := "plpgsql"
 	for _, opt := range stmt.Options {
 		elem := opt.GetDefElem()
@@ -237,6 +245,7 @@ func (c *compiler) compileCreateFunctionStmt(stmt *ast.CreateFunctionStmt) *plFu
 		case "as":
 			for _, item := range elem.Arg.GetList().GetItems() {
 				procSource = item.GetString_().GetSval()
+				haveSource = true
 			}
 		case "language":
 			language = elem.Arg.GetString_().GetSval()
@@ -245,6 +254,26 @@ func (c *compiler) compileCreateFunctionStmt(stmt *ast.CreateFunctionStmt) *plFu
 
 	if language != "plpgsql" {
 		return &plFunction{}
+	}
+
+	// Mirrors the checks in upstream interpret_AS_clause (libpg_query
+	// 18.1.0, #363; previously an assertion).
+	bodyErr := func(msg string) {
+		panic(&compileError{
+			Message:  msg,
+			Filename: "pg_query_parse_plpgsql.c",
+			Funcname: "compile_create_function_stmt_via_callback",
+		})
+	}
+	hasSQLBody := stmt.SqlBody != nil && stmt.SqlBody.Node != nil
+	if !hasSQLBody && !haveSource {
+		bodyErr("no function body specified")
+	}
+	if hasSQLBody && haveSource {
+		bodyErr("duplicate function body specified")
+	}
+	if hasSQLBody {
+		bodyErr("inline SQL function body only valid for language SQL")
 	}
 
 	// pg_query_create_function: trigger-ness is inferred from the RETURNS

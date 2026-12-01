@@ -1,8 +1,8 @@
 // Command regenerate derives every golden in parser/testdata from the pinned
-// oracle (libpg_query 18.0.0 via pg_query_go v6.2.2, cgo). It is the only
+// oracle (libpg_query 18.1.0 via pg_query_go v6.2.2, cgo). It is the only
 // writer of that tree; expected outputs are NEVER edited by hand.
 //
-//	go run ./cmd/regenerate -libpg-query <checkout@18.0.0> -pg-query-go <checkout@v6.2.2>
+//	go run ./cmd/regenerate -libpg-query <checkout@18.1.0> -pg-query-go <checkout@v6.2.2>
 //
 // Corpus tiers extracted:
 //
@@ -13,7 +13,9 @@
 //   - inline test tables (test/*_tests.c) → their respective suites
 //     (inputs transcribed mechanically; expectations always from the oracle)
 //   - pg_query_go testdata/fingerprint.json → fingerprint suite (includes the
-//     1.1 MB stress insert)
+//     1.1 MB stress insert; libpg_query 18.1.0 dropped its copy, so this is
+//     pg_query_go's own at the oracle's pinned commit — see
+//     oracle/update-pg-query-go.sh)
 //
 // Output must be byte-identical across runs — that reproducibility is
 // milestone 2's acceptance gate and is enforced weekly in CI.
@@ -34,7 +36,7 @@ import (
 var stats struct{ files, cases int }
 
 func main() {
-	libpgQuery := flag.String("libpg-query", "", "path to a libpg_query checkout at tag 18.0.0")
+	libpgQuery := flag.String("libpg-query", "", "path to a libpg_query checkout at tag 18.1.0")
 	pgQueryGo := flag.String("pg-query-go", "", "path to a pg_query_go checkout at tag v6.2.2")
 	oracleBin := flag.String("oracle", "", "prebuilt oracle binary (default: go build ./oracle)")
 	out := flag.String("out", "parser/testdata", "output corpus root")
@@ -197,7 +199,7 @@ func main() {
 	}
 	fpData, err := os.ReadFile(filepath.Join(*pgQueryGo, "testdata", "fingerprint.json"))
 	check(err)
-	// libpg_query 18.0.0's fingerprint.json carries a // line comment
+	// libpg_query's fingerprint.json (as of 18.0.0) carries a // line comment
 	// ("disableOnMsvc": true, // Doesn't work because of C2026), which
 	// encoding/json rejects; strip comments outside strings before decoding.
 	check(json.Unmarshal(stripJSONLineComments(fpData), &fpCases))

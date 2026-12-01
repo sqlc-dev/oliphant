@@ -2832,27 +2832,69 @@ SELECT * FROM
 WHERE c <= $1
 == 295
 -- Ensure we get the correct run condition when the window function is both
--- monotonically increasing and decreasing.
+-- monotonically increasing and decreasing in RANGE mode without an ORDER BY
 EXPLAIN (COSTS OFF)
 SELECT * FROM
   (SELECT empno,
           depname,
           salary,
-          count(empno) OVER () c
+          count(empno) OVER (RANGE BETWEEN CURRENT ROW AND CURRENT ROW) c
    FROM empsalary) emp
 WHERE c = 1
 --
 -- Ensure we get the correct run condition when the window function is both
--- monotonically increasing and decreasing.
+-- monotonically increasing and decreasing in RANGE mode without an ORDER BY
 EXPLAIN (COSTS OFF)
 SELECT * FROM
   (SELECT empno,
           depname,
           salary,
-          count(empno) OVER () c
+          count(empno) OVER (RANGE BETWEEN CURRENT ROW AND CURRENT ROW) c
    FROM empsalary) emp
 WHERE c = $1
 == 296
+-- As above, but check we detect it's monotonically increasing
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          depname,
+          salary,
+          count(empno) OVER (RANGE BETWEEN CURRENT ROW AND CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+-- As above, but check we detect it's monotonically increasing
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          depname,
+          salary,
+          count(empno) OVER (RANGE BETWEEN CURRENT ROW AND CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= $1
+== 297
+-- Ensure that ROWS mode without an ORDER BY doesn't think it's monotonically
+-- decreasing, i.e. don't push down the run condition.
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          depname,
+          salary,
+          count(empno) OVER (ROWS BETWEEN CURRENT ROW AND CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c > 1
+--
+-- Ensure that ROWS mode without an ORDER BY doesn't think it's monotonically
+-- decreasing, i.e. don't push down the run condition.
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          depname,
+          salary,
+          count(empno) OVER (ROWS BETWEEN CURRENT ROW AND CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c > $1
+== 298
 -- Try another case with a WindowFunc with a byref return type
 SELECT * FROM
   (SELECT row_number() OVER (PARTITION BY salary) AS rn,
@@ -2866,53 +2908,53 @@ SELECT * FROM
           lead(depname) OVER (PARTITION BY salary) || $1 AS n_dep
    FROM empsalary) emp
 WHERE rn < $2
-== 297
--- Some more complex cases with multiple window clauses
-EXPLAIN (COSTS OFF)
-SELECT * FROM
-  (SELECT *,
-          count(salary) OVER (PARTITION BY depname || '') c1, -- w1
-          row_number() OVER (PARTITION BY depname) rn, -- w2
-          count(*) OVER (PARTITION BY depname) c2, -- w2
-          count(*) OVER (PARTITION BY '' || depname) c3, -- w3
-          ntile(2) OVER (PARTITION BY depname) nt -- w2
-   FROM empsalary
-) e WHERE rn <= 1 AND c1 <= 3 AND nt < 2
---
--- Some more complex cases with multiple window clauses
-EXPLAIN (COSTS OFF)
-SELECT * FROM
-  (SELECT *,
-          count(salary) OVER (PARTITION BY depname || $1) c1, -- w1
-          row_number() OVER (PARTITION BY depname) rn, -- w2
-          count(*) OVER (PARTITION BY depname) c2, -- w2
-          count(*) OVER (PARTITION BY $2 || depname) c3, -- w3
-          ntile($3) OVER (PARTITION BY depname) nt -- w2
-   FROM empsalary
-) e WHERE rn <= $4 AND c1 <= $5 AND nt < $6
-== 298
--- Ensure we correctly filter out all of the run conditions from each window
-SELECT * FROM
-  (SELECT *,
-          count(salary) OVER (PARTITION BY depname || '') c1, -- w1
-          row_number() OVER (PARTITION BY depname) rn, -- w2
-          count(*) OVER (PARTITION BY depname) c2, -- w2
-          count(*) OVER (PARTITION BY '' || depname) c3, -- w3
-          ntile(2) OVER (PARTITION BY depname) nt -- w2
-   FROM empsalary
-) e WHERE rn <= 1 AND c1 <= 3 AND nt < 2
---
--- Ensure we correctly filter out all of the run conditions from each window
-SELECT * FROM
-  (SELECT *,
-          count(salary) OVER (PARTITION BY depname || $1) c1, -- w1
-          row_number() OVER (PARTITION BY depname) rn, -- w2
-          count(*) OVER (PARTITION BY depname) c2, -- w2
-          count(*) OVER (PARTITION BY $2 || depname) c3, -- w3
-          ntile($3) OVER (PARTITION BY depname) nt -- w2
-   FROM empsalary
-) e WHERE rn <= $4 AND c1 <= $5 AND nt < $6
 == 299
+-- Some more complex cases with multiple window clauses
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT *,
+          count(salary) OVER (PARTITION BY depname || '') c1, -- w1
+          row_number() OVER (PARTITION BY depname) rn, -- w2
+          count(*) OVER (PARTITION BY depname) c2, -- w2
+          count(*) OVER (PARTITION BY '' || depname) c3, -- w3
+          ntile(2) OVER (PARTITION BY depname) nt -- w2
+   FROM empsalary
+) e WHERE rn <= 1 AND c1 <= 3 AND nt < 2
+--
+-- Some more complex cases with multiple window clauses
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT *,
+          count(salary) OVER (PARTITION BY depname || $1) c1, -- w1
+          row_number() OVER (PARTITION BY depname) rn, -- w2
+          count(*) OVER (PARTITION BY depname) c2, -- w2
+          count(*) OVER (PARTITION BY $2 || depname) c3, -- w3
+          ntile($3) OVER (PARTITION BY depname) nt -- w2
+   FROM empsalary
+) e WHERE rn <= $4 AND c1 <= $5 AND nt < $6
+== 300
+-- Ensure we correctly filter out all of the run conditions from each window
+SELECT * FROM
+  (SELECT *,
+          count(salary) OVER (PARTITION BY depname || '') c1, -- w1
+          row_number() OVER (PARTITION BY depname) rn, -- w2
+          count(*) OVER (PARTITION BY depname) c2, -- w2
+          count(*) OVER (PARTITION BY '' || depname) c3, -- w3
+          ntile(2) OVER (PARTITION BY depname) nt -- w2
+   FROM empsalary
+) e WHERE rn <= 1 AND c1 <= 3 AND nt < 2
+--
+-- Ensure we correctly filter out all of the run conditions from each window
+SELECT * FROM
+  (SELECT *,
+          count(salary) OVER (PARTITION BY depname || $1) c1, -- w1
+          row_number() OVER (PARTITION BY depname) rn, -- w2
+          count(*) OVER (PARTITION BY depname) c2, -- w2
+          count(*) OVER (PARTITION BY $2 || depname) c3, -- w3
+          ntile($3) OVER (PARTITION BY depname) nt -- w2
+   FROM empsalary
+) e WHERE rn <= $4 AND c1 <= $5 AND nt < $6
+== 301
 -- Ensure we remove references to reduced outer joins as nulling rels in run
 -- conditions
 EXPLAIN (COSTS OFF)
@@ -2930,7 +2972,7 @@ SELECT $1 FROM
    FROM empsalary e1 LEFT JOIN empsalary e2 ON $2
    WHERE e1.empno = e2.empno) s
 WHERE s.c = $3
-== 300
+== 302
 -- Ensure the run condition optimization is used in cases where the WindowFunc
 -- has a Var from another query level
 EXPLAIN (COSTS OFF)
@@ -2946,7 +2988,7 @@ SELECT $1 FROM
   (SELECT ntile(s1.x) OVER () AS c
    FROM (SELECT (SELECT $2) AS x) AS s1) s
 WHERE s.c = $3
-== 301
+== 303
 -- Tests to ensure we don't push down the run condition when it's not valid to
 -- do so.
 
@@ -2972,7 +3014,7 @@ SELECT * FROM
           count(*) OVER (ORDER BY salary DESC ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) c
    FROM empsalary) emp
 WHERE c <= $1
-== 302
+== 304
 -- Ensure we don't push down when the window function's monotonic properties
 -- don't match that of the clauses.
 EXPLAIN (COSTS OFF)
@@ -2992,7 +3034,7 @@ SELECT * FROM
           count(*) OVER (ORDER BY salary) c
    FROM empsalary) emp
 WHERE $1 <= c
-== 303
+== 305
 -- Ensure we don't use a run condition when there's a volatile function in the
 -- WindowFunc
 EXPLAIN (COSTS OFF)
@@ -3012,7 +3054,7 @@ SELECT * FROM
           count(random()) OVER (ORDER BY empno DESC) c
    FROM empsalary) emp
 WHERE c = $1
-== 304
+== 306
 -- Ensure we don't use a run condition when the WindowFunc contains subplans
 EXPLAIN (COSTS OFF)
 SELECT * FROM
@@ -3030,7 +3072,185 @@ SELECT * FROM
           count((SELECT $1)) OVER (ORDER BY empno DESC) c
    FROM empsalary) emp
 WHERE c = $2
-== 305
+== 307
+|--
+-- Ensure we get the correct behavior for run condition pushdown when the
+-- frame option has an EXCLUDE clause
+|--
+
+-- Ensure pushdown occurs for ROWS BETWEEN UNBOUNDED PRECEDING with EXCLUDE
+-- CURRENT ROW with COUNT(*)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+|--
+-- Ensure we get the correct behavior for run condition pushdown when the
+-- frame option has an EXCLUDE clause
+|--
+
+-- Ensure pushdown occurs for ROWS BETWEEN UNBOUNDED PRECEDING with EXCLUDE
+-- CURRENT ROW with COUNT(*)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND $1 PRECEDING EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= $2
+== 308
+-- Ensure pushdown occurs for GROUPS BETWEEN UNBOUNDED PRECEDING with EXCLUDE
+-- CURRENT ROW with COUNT(*)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+-- Ensure pushdown occurs for GROUPS BETWEEN UNBOUNDED PRECEDING with EXCLUDE
+-- CURRENT ROW with COUNT(*)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= $1
+== 309
+-- Ensure pushdown occurs for RANGE BETWEEN UNBOUNDED PRECEDING with EXCLUDE
+-- CURRENT ROW with COUNT(*)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+-- Ensure pushdown occurs for RANGE BETWEEN UNBOUNDED PRECEDING with EXCLUDE
+-- CURRENT ROW with COUNT(*)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= $1
+== 310
+-- Ensure we don't get pushdown when a FILTER clause is present
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) FILTER (WHERE salary > 4000) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+-- Ensure we don't get pushdown when a FILTER clause is present
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) FILTER (WHERE salary > $1) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND $2 PRECEDING EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= $3
+== 311
+-- Ensure we don't get pushdown with COUNT(ANY)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(salary) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+-- Ensure we don't get pushdown with COUNT(ANY)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(salary) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND $1 PRECEDING EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= $2
+== 312
+-- Ensure we don't get pushdown with EXCLUDE GROUP
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE GROUP) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+-- Ensure we don't get pushdown with EXCLUDE GROUP
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND $1 PRECEDING EXCLUDE GROUP) c
+   FROM empsalary) emp
+WHERE c <= $2
+== 313
+-- Ensure we don't get pushdown with EXCLUDE TIES
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE TIES) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+-- Ensure we don't get pushdown with EXCLUDE TIES
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND $1 PRECEDING EXCLUDE TIES) c
+   FROM empsalary) emp
+WHERE c <= $2
+== 314
+-- Ensure we don't get pushdown with GROUPS mode and EXCLUDE GROUP
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary GROUPS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE GROUP) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+-- Ensure we don't get pushdown with GROUPS mode and EXCLUDE GROUP
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary GROUPS BETWEEN UNBOUNDED PRECEDING AND $1 PRECEDING EXCLUDE GROUP) c
+   FROM empsalary) emp
+WHERE c <= $2
+== 315
+-- Ensure we don't get pushdown with GROUPS mode and EXCLUDE TIES
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary GROUPS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE TIES) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+-- Ensure we don't get pushdown with GROUPS mode and EXCLUDE TIES
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary GROUPS BETWEEN UNBOUNDED PRECEDING AND $1 PRECEDING EXCLUDE TIES) c
+   FROM empsalary) emp
+WHERE c <= $2
+== 316
 -- Test Sort node collapsing
 EXPLAIN (COSTS OFF)
 SELECT * FROM
@@ -3048,7 +3268,7 @@ SELECT * FROM
           min(salary) OVER (PARTITION BY depname, empno order by enroll_date) depminsalary
    FROM empsalary) emp
 WHERE depname = $1
-== 306
+== 317
 -- Ensure that the evaluation order of the WindowAggs results in the WindowAgg
 -- with the same sort order that's required by the ORDER BY is evaluated last.
 EXPLAIN (COSTS OFF)
@@ -3070,7 +3290,7 @@ SELECT empno,
        min(salary) OVER (PARTITION BY depname order by enroll_date) depminsalary
 FROM empsalary
 ORDER BY depname, empno
-== 307
+== 318
 -- As above, but with an adjusted ORDER BY to ensure the above plan didn't
 -- perform only 2 sorts by accident.
 EXPLAIN (COSTS OFF)
@@ -3092,11 +3312,11 @@ SELECT empno,
        min(salary) OVER (PARTITION BY depname order by enroll_date) depminsalary
 FROM empsalary
 ORDER BY depname, enroll_date
-== 308
+== 319
 SET enable_hashagg TO off
 --
 SET enable_hashagg TO $1
-== 309
+== 320
 -- Ensure we don't get a sort for both DISTINCT and ORDER BY.  We expect the
 -- sort for the DISTINCT to provide presorted input for the ORDER BY.
 EXPLAIN (COSTS OFF)
@@ -3120,7 +3340,7 @@ SELECT DISTINCT
        min(salary) OVER (PARTITION BY depname order by enroll_date) depminsalary
 FROM empsalary
 ORDER BY depname, enroll_date
-== 310
+== 321
 -- As above but adjust the ORDER BY clause to help ensure the plan with the
 -- minimum amount of sorting wasn't a fluke.
 EXPLAIN (COSTS OFF)
@@ -3144,11 +3364,11 @@ SELECT DISTINCT
        min(salary) OVER (PARTITION BY depname order by enroll_date) depminsalary
 FROM empsalary
 ORDER BY depname, empno
-== 311
+== 322
 RESET enable_hashagg
 --
 RESET enable_hashagg
-== 312
+== 323
 -- Test Sort node reordering
 EXPLAIN (COSTS OFF)
 SELECT
@@ -3162,7 +3382,7 @@ SELECT
   lead($1) OVER (PARTITION BY depname ORDER BY salary, enroll_date),
   lag($2) OVER (PARTITION BY depname ORDER BY salary,enroll_date,empno)
 FROM empsalary
-== 313
+== 324
 -- Test incremental sorting
 EXPLAIN (COSTS OFF)
 SELECT * FROM
@@ -3186,7 +3406,7 @@ SELECT * FROM
           row_number() OVER (PARTITION BY depname ORDER BY enroll_date DESC) AS last_emp
    FROM empsalary) emp
 WHERE first_emp = $1 OR last_emp = $2
-== 314
+== 325
 SELECT * FROM
   (SELECT depname,
           empno,
@@ -3206,13 +3426,13 @@ SELECT * FROM
           row_number() OVER (PARTITION BY depname ORDER BY enroll_date DESC) AS last_emp
    FROM empsalary) emp
 WHERE first_emp = $1 OR last_emp = $2
-== 315
+== 326
 -- cleanup
 DROP TABLE empsalary
 --
 -- cleanup
 DROP TABLE empsalary
-== 316
+== 327
 -- test user-defined window function with named args and default args
 CREATE FUNCTION nth_value_def(val anyelement, n integer = 1) RETURNS anyelement
   LANGUAGE internal WINDOW IMMUTABLE STRICT AS 'window_nth_value'
@@ -3220,19 +3440,19 @@ CREATE FUNCTION nth_value_def(val anyelement, n integer = 1) RETURNS anyelement
 -- test user-defined window function with named args and default args
 CREATE FUNCTION nth_value_def(val anyelement, n integer = 1) RETURNS anyelement
   LANGUAGE internal WINDOW IMMUTABLE STRICT AS $1
-== 317
+== 328
 SELECT nth_value_def(n := 2, val := ten) OVER (PARTITION BY four), ten, four
   FROM (SELECT * FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten) s
 --
 SELECT nth_value_def(n := $1, val := ten) OVER (PARTITION BY four), ten, four
   FROM (SELECT * FROM tenk1 WHERE unique2 < $2 ORDER BY four, ten) s
-== 318
+== 329
 SELECT nth_value_def(ten) OVER (PARTITION BY four), ten, four
   FROM (SELECT * FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten) s
 --
 SELECT nth_value_def(ten) OVER (PARTITION BY four), ten, four
   FROM (SELECT * FROM tenk1 WHERE unique2 < $1 ORDER BY four, ten) s
-== 319
+== 330
 |--
 -- Test the basic moving-aggregate machinery
 |--
@@ -3254,7 +3474,7 @@ LANGUAGE SQL IMMUTABLE
 CREATE FUNCTION logging_sfunc_nonstrict(text, anyelement) RETURNS text AS
 $1
 LANGUAGE SQL IMMUTABLE
-== 320
+== 331
 CREATE FUNCTION logging_msfunc_nonstrict(text, anyelement) RETURNS text AS
 $$ SELECT COALESCE($1, '') || '+' || quote_nullable($2) $$
 LANGUAGE SQL IMMUTABLE
@@ -3262,7 +3482,7 @@ LANGUAGE SQL IMMUTABLE
 CREATE FUNCTION logging_msfunc_nonstrict(text, anyelement) RETURNS text AS
 $1
 LANGUAGE SQL IMMUTABLE
-== 321
+== 332
 CREATE FUNCTION logging_minvfunc_nonstrict(text, anyelement) RETURNS text AS
 $$ SELECT $1 || '-' || quote_nullable($2) $$
 LANGUAGE SQL IMMUTABLE
@@ -3270,7 +3490,7 @@ LANGUAGE SQL IMMUTABLE
 CREATE FUNCTION logging_minvfunc_nonstrict(text, anyelement) RETURNS text AS
 $1
 LANGUAGE SQL IMMUTABLE
-== 322
+== 333
 CREATE AGGREGATE logging_agg_nonstrict (anyelement)
 (
 	stype = text,
@@ -3288,7 +3508,7 @@ CREATE AGGREGATE logging_agg_nonstrict (anyelement)
 	msfunc = logging_msfunc_nonstrict,
 	minvfunc = logging_minvfunc_nonstrict
 )
-== 323
+== 334
 CREATE AGGREGATE logging_agg_nonstrict_initcond (anyelement)
 (
 	stype = text,
@@ -3310,7 +3530,7 @@ CREATE AGGREGATE logging_agg_nonstrict_initcond (anyelement)
 	initcond = 'I',
 	minitcond = 'MI'
 )
-== 324
+== 335
 CREATE FUNCTION logging_sfunc_strict(text, anyelement) RETURNS text AS
 $$ SELECT $1 || '*' || quote_nullable($2) $$
 LANGUAGE SQL STRICT IMMUTABLE
@@ -3318,7 +3538,7 @@ LANGUAGE SQL STRICT IMMUTABLE
 CREATE FUNCTION logging_sfunc_strict(text, anyelement) RETURNS text AS
 $1
 LANGUAGE SQL STRICT IMMUTABLE
-== 325
+== 336
 CREATE FUNCTION logging_msfunc_strict(text, anyelement) RETURNS text AS
 $$ SELECT $1 || '+' || quote_nullable($2) $$
 LANGUAGE SQL STRICT IMMUTABLE
@@ -3326,7 +3546,7 @@ LANGUAGE SQL STRICT IMMUTABLE
 CREATE FUNCTION logging_msfunc_strict(text, anyelement) RETURNS text AS
 $1
 LANGUAGE SQL STRICT IMMUTABLE
-== 326
+== 337
 CREATE FUNCTION logging_minvfunc_strict(text, anyelement) RETURNS text AS
 $$ SELECT $1 || '-' || quote_nullable($2) $$
 LANGUAGE SQL STRICT IMMUTABLE
@@ -3334,7 +3554,7 @@ LANGUAGE SQL STRICT IMMUTABLE
 CREATE FUNCTION logging_minvfunc_strict(text, anyelement) RETURNS text AS
 $1
 LANGUAGE SQL STRICT IMMUTABLE
-== 327
+== 338
 CREATE AGGREGATE logging_agg_strict (text)
 (
 	stype = text,
@@ -3352,7 +3572,7 @@ CREATE AGGREGATE logging_agg_strict (text)
 	msfunc = logging_msfunc_strict,
 	minvfunc = logging_minvfunc_strict
 )
-== 328
+== 339
 CREATE AGGREGATE logging_agg_strict_initcond (anyelement)
 (
 	stype = text,
@@ -3374,7 +3594,7 @@ CREATE AGGREGATE logging_agg_strict_initcond (anyelement)
 	initcond = 'I',
 	minitcond = 'MI'
 )
-== 329
+== 340
 -- test strict and non-strict cases
 SELECT
 	p::text || ',' || i::text || ':' || COALESCE(v::text, 'NULL') AS row,
@@ -3416,7 +3636,7 @@ FROM (VALUES
 ) AS t(p, i, v)
 WINDOW wnd AS (PARTITION BY P ORDER BY i ROWS BETWEEN $31 PRECEDING AND CURRENT ROW)
 ORDER BY p, i
-== 330
+== 341
 -- and again, but with filter
 SELECT
 	p::text || ',' || i::text || ':' ||
@@ -3460,7 +3680,7 @@ FROM (VALUES
 ) AS t(p, i, f, v)
 WINDOW wnd AS (PARTITION BY p ORDER BY i ROWS BETWEEN $41 PRECEDING AND CURRENT ROW)
 ORDER BY p, i
-== 331
+== 342
 -- test that volatile arguments disable moving-aggregate mode
 SELECT
 	i::text || ':' || COALESCE(v::text, 'NULL') as row,
@@ -3490,7 +3710,7 @@ FROM (VALUES
 ) AS t(i, v)
 WINDOW wnd AS (ORDER BY i ROWS BETWEEN $12 PRECEDING AND CURRENT ROW)
 ORDER BY i
-== 332
+== 343
 SELECT
 	i::text || ':' || COALESCE(v::text, 'NULL') as row,
 	logging_agg_strict(v::text) filter(where true)
@@ -3518,7 +3738,7 @@ FROM (VALUES
 ) AS t(i, v)
 WINDOW wnd AS (ORDER BY i ROWS BETWEEN $11 PRECEDING AND CURRENT ROW)
 ORDER BY i
-== 333
+== 344
 -- test that non-overlapping windows don't use inverse transitions
 SELECT
 	logging_agg_strict(v::text) OVER wnd
@@ -3540,7 +3760,7 @@ FROM (VALUES
 ) AS t(i, v)
 WINDOW wnd AS (ORDER BY i ROWS BETWEEN CURRENT ROW AND CURRENT ROW)
 ORDER BY i
-== 334
+== 345
 -- test that returning NULL from the inverse transition functions
 -- restarts the aggregation from scratch. The second aggregate is supposed
 -- to test cases where only some aggregates restart, the third one checks
@@ -3558,7 +3778,7 @@ LANGUAGE SQL STRICT
 CREATE FUNCTION sum_int_randrestart_minvfunc(int4, int4) RETURNS int4 AS
 $1
 LANGUAGE SQL STRICT
-== 335
+== 346
 CREATE AGGREGATE sum_int_randomrestart (int4)
 (
 	stype = int4,
@@ -3576,7 +3796,7 @@ CREATE AGGREGATE sum_int_randomrestart (int4)
 	msfunc = int4pl,
 	minvfunc = sum_int_randrestart_minvfunc
 )
-== 336
+== 347
 WITH
 vs AS (
 	SELECT i, (random() * 100)::int4 AS v
@@ -3616,7 +3836,7 @@ JOIN sum_following ON sum_following.i = vs.i
 WINDOW fwd AS (
 	ORDER BY vs.i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING
 )
-== 337
+== 348
 |--
 -- Test various built-in aggregates that have moving-aggregate support
 |--
@@ -3632,31 +3852,31 @@ SELECT i,AVG(v::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED 
 -- test inverse transition functions handle NULLs properly
 SELECT i,AVG(v::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 338
+== 349
 SELECT i,AVG(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
 --
 SELECT i,AVG(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 339
+== 350
 SELECT i,AVG(v::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
 --
 SELECT i,AVG(v::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 340
+== 351
 SELECT i,AVG(v::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1.5),(2,2.5),(3,NULL),(4,NULL)) t(i,v)
 --
 SELECT i,AVG(v::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 341
+== 352
 SELECT i,AVG(v::interval) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,'1 sec'),(2,'2 sec'),(3,NULL),(4,NULL)) t(i,v)
 --
 SELECT i,AVG(v::interval) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 342
+== 353
 -- moving aggregates over infinite intervals
 SELECT  x
         ,avg(x) OVER(ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING ) as curr_next_avg
@@ -3690,7 +3910,7 @@ FROM (VALUES ($5::interval),
                ($12::interval),
                ($13::interval),
                ($14::interval)) v(x)
-== 343
+== 354
 --should fail.
 SELECT x, avg(x) OVER(ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING)
 FROM (VALUES (NULL::interval),
@@ -3706,7 +3926,7 @@ FROM (VALUES ($2::interval),
                ($4::timestamptz - now()),
                ($5::interval),
                ($6::interval)) v(x)
-== 344
+== 355
 --should fail.
 SELECT x, sum(x) OVER(ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING)
 FROM (VALUES (NULL::interval),
@@ -3722,205 +3942,205 @@ FROM (VALUES ($2::interval),
                ($4::timestamptz - now()),
                ($5::interval),
                ($6::interval)) v(x)
-== 345
+== 356
 SELECT i,SUM(v::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
 --
 SELECT i,SUM(v::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 346
+== 357
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
 --
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 347
+== 358
 SELECT i,SUM(v::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
 --
 SELECT i,SUM(v::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 348
+== 359
 SELECT i,SUM(v::money) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,'1.10'),(2,'2.20'),(3,NULL),(4,NULL)) t(i,v)
 --
 SELECT i,SUM(v::money) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 349
+== 360
 SELECT i,SUM(v::interval) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,'1 sec'),(2,'2 sec'),(3,NULL),(4,NULL)) t(i,v)
 --
 SELECT i,SUM(v::interval) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 350
+== 361
 SELECT i,SUM(v::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1.1),(2,2.2),(3,NULL),(4,NULL)) t(i,v)
 --
 SELECT i,SUM(v::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 351
+== 362
 SELECT SUM(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1.01),(2,2),(3,3)) v(i,n)
 --
 SELECT SUM(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6)) v(i,n)
-== 352
-SELECT i,COUNT(v) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
---
-SELECT i,COUNT(v) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 353
-SELECT i,COUNT(*) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
---
-SELECT i,COUNT(*) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 354
-SELECT VAR_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT VAR_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
-== 355
-SELECT VAR_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT VAR_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
-== 356
-SELECT VAR_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT VAR_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
-== 357
-SELECT VAR_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT VAR_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
-== 358
-SELECT VAR_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT VAR_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
-== 359
-SELECT VAR_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT VAR_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
-== 360
-SELECT VAR_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT VAR_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
-== 361
-SELECT VAR_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT VAR_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
-== 362
-SELECT VARIANCE(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT VARIANCE(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
 == 363
-SELECT VARIANCE(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
+SELECT i,COUNT(v) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
 --
-SELECT VARIANCE(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
+SELECT i,COUNT(v) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
 == 364
-SELECT VARIANCE(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
+SELECT i,COUNT(*) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
 --
-SELECT VARIANCE(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
+SELECT i,COUNT(*) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
 == 365
-SELECT VARIANCE(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+SELECT VAR_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
 --
-SELECT VARIANCE(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+SELECT VAR_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
 == 366
-SELECT STDDEV_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+SELECT VAR_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
 --
-SELECT STDDEV_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+SELECT VAR_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
 == 367
-SELECT STDDEV_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+SELECT VAR_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
 --
-SELECT STDDEV_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+SELECT VAR_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
 == 368
-SELECT STDDEV_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+SELECT VAR_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
 --
-SELECT STDDEV_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+SELECT VAR_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
 == 369
-SELECT STDDEV_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+SELECT VAR_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
 --
-SELECT STDDEV_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+SELECT VAR_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
 == 370
-SELECT STDDEV_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+SELECT VAR_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
 --
-SELECT STDDEV_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+SELECT VAR_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
 == 371
-SELECT STDDEV_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+SELECT VAR_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
 --
-SELECT STDDEV_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+SELECT VAR_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
 == 372
-SELECT STDDEV_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+SELECT VAR_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
 --
-SELECT STDDEV_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+SELECT VAR_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
 == 373
-SELECT STDDEV_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+SELECT VARIANCE(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
+--
+SELECT VARIANCE(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
+== 374
+SELECT VARIANCE(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
+--
+SELECT VARIANCE(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
+== 375
+SELECT VARIANCE(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
+--
+SELECT VARIANCE(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
+== 376
+SELECT VARIANCE(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
+--
+SELECT VARIANCE(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)) r(i,n)
+== 377
+SELECT STDDEV_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
 --
-SELECT STDDEV_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
-== 374
-SELECT STDDEV(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT STDDEV(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
-== 375
-SELECT STDDEV(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT STDDEV(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
-== 376
-SELECT STDDEV(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT STDDEV(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
-== 377
-SELECT STDDEV(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
-  FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
---
-SELECT STDDEV(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+SELECT STDDEV_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
 == 378
+SELECT STDDEV_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+--
+SELECT STDDEV_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+== 379
+SELECT STDDEV_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+--
+SELECT STDDEV_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+== 380
+SELECT STDDEV_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+--
+SELECT STDDEV_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+== 381
+SELECT STDDEV_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+--
+SELECT STDDEV_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+== 382
+SELECT STDDEV_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+--
+SELECT STDDEV_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+== 383
+SELECT STDDEV_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+--
+SELECT STDDEV_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+== 384
+SELECT STDDEV_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
+--
+SELECT STDDEV_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+== 385
+SELECT STDDEV(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
+--
+SELECT STDDEV(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+== 386
+SELECT STDDEV(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
+--
+SELECT STDDEV(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+== 387
+SELECT STDDEV(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
+--
+SELECT STDDEV(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+== 388
+SELECT STDDEV(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
+--
+SELECT STDDEV(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+  FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8),($9,$10),($11,$12)) r(i,n)
+== 389
 -- test that inverse transition functions work with various frame options
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND CURRENT ROW)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
@@ -3928,19 +4148,19 @@ SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND CURRENT ROW)
 -- test that inverse transition functions work with various frame options
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND CURRENT ROW)
   FROM (VALUES($1,$2),($3,$4),($5,$6),($7,$8)) t(i,v)
-== 379
+== 390
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
 --
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND $1 FOLLOWING)
   FROM (VALUES($2,$3),($4,$5),($6,$7),($8,$9)) t(i,v)
-== 380
+== 391
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,3),(4,4)) t(i,v)
 --
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN $1 PRECEDING AND $2 FOLLOWING)
   FROM (VALUES($3,$4),($5,$6),($7,$8),($9,$10)) t(i,v)
-== 381
+== 392
 -- ensure aggregate over numeric properly recovers from NaN values
 SELECT a, b,
        SUM(b) OVER(ORDER BY A ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
@@ -3950,7 +4170,7 @@ FROM (VALUES(1,1::numeric),(2,2),(3,'NaN'),(4,3),(5,4)) t(a,b)
 SELECT a, b,
        SUM(b) OVER(ORDER BY A ROWS BETWEEN $1 PRECEDING AND CURRENT ROW)
 FROM (VALUES($2,$3::numeric),($4,$5),($6,$7),($8,$9),($10,$11)) t(a,b)
-== 382
+== 393
 -- It might be tempting for someone to add an inverse trans function for
 -- float and double precision. This should not be done as it can give incorrect
 -- results. This test should fail if anyone ever does this without thinking too
@@ -3964,7 +4184,7 @@ SELECT to_char(SUM(n::float8) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND 1 FO
 -- hard about it.
 SELECT to_char(SUM(n::float8) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND $1 FOLLOWING),$2)
   FROM (VALUES($3,$4),($5,$6)) n(i,n)
-== 383
+== 394
 SELECT i, b, bool_and(b) OVER w, bool_or(b) OVER w
   FROM (VALUES (1,true), (2,true), (3,false), (4,false), (5,true)) v(i,b)
   WINDOW w AS (ORDER BY i ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING)
@@ -3972,7 +4192,7 @@ SELECT i, b, bool_and(b) OVER w, bool_or(b) OVER w
 SELECT i, b, bool_and(b) OVER w, bool_or(b) OVER w
   FROM (VALUES ($1,$2), ($3,$4), ($5,$6), ($7,$8), ($9,$10)) v(i,b)
   WINDOW w AS (ORDER BY i ROWS BETWEEN CURRENT ROW AND $11 FOLLOWING)
-== 384
+== 395
 |--
 -- Test WindowAgg costing takes into account the number of rows that need to
 -- be fetched before the first row can be output.
@@ -3996,7 +4216,7 @@ EXPLAIN (COSTS OFF)
 SELECT COUNT(*) OVER (ORDER BY t1.unique1)
 FROM tenk1 t1 INNER JOIN tenk1 t2 ON t1.unique1 = t2.tenthous
 LIMIT $1
-== 385
+== 396
 -- Ensure we get a cheap total plan.  Lack of ORDER BY in the WindowClause
 -- means that all rows must be read from the join, so a cheap startup plan
 -- isn't a good choice.
@@ -4014,7 +4234,7 @@ SELECT COUNT(*) OVER ()
 FROM tenk1 t1 INNER JOIN tenk1 t2 ON t1.unique1 = t2.tenthous
 WHERE t2.two = $1
 LIMIT $2
-== 386
+== 397
 -- Ensure we get a cheap total plan.  This time use UNBOUNDED FOLLOWING, which
 -- needs to read all join rows to output the first WindowAgg row.
 EXPLAIN (COSTS OFF)
@@ -4028,7 +4248,7 @@ EXPLAIN (COSTS OFF)
 SELECT COUNT(*) OVER (ORDER BY t1.unique1 ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
 FROM tenk1 t1 INNER JOIN tenk1 t2 ON t1.unique1 = t2.tenthous
 LIMIT $1
-== 387
+== 398
 -- Ensure we get a cheap total plan.  This time use 10000 FOLLOWING so we need
 -- to read all join rows.
 EXPLAIN (COSTS OFF)
@@ -4042,7 +4262,7 @@ EXPLAIN (COSTS OFF)
 SELECT COUNT(*) OVER (ORDER BY t1.unique1 ROWS BETWEEN UNBOUNDED PRECEDING AND $1 FOLLOWING)
 FROM tenk1 t1 INNER JOIN tenk1 t2 ON t1.unique1 = t2.tenthous
 LIMIT $2
-== 388
+== 399
 -- Tests for problems with failure to walk or mutate expressions
 -- within window frame clauses.
 
@@ -4058,7 +4278,7 @@ WINDOW w AS (ORDER BY i ROWS BETWEEN (('foo' < 'foobar')::integer) PRECEDING AND
 SELECT array_agg(i) OVER w
   FROM generate_series($1,$2) i
 WINDOW w AS (ORDER BY i ROWS BETWEEN (($3 < $4)::integer) PRECEDING AND CURRENT ROW)
-== 389
+== 400
 -- test mutator (fails when inlined if expressions are not mutated)
 CREATE FUNCTION pg_temp.f(group_size BIGINT) RETURNS SETOF integer[]
 AS $$
@@ -4070,11 +4290,11 @@ $$ LANGUAGE SQL STABLE
 -- test mutator (fails when inlined if expressions are not mutated)
 CREATE FUNCTION pg_temp.f(group_size BIGINT) RETURNS SETOF integer[]
 AS $1 LANGUAGE SQL STABLE
-== 390
+== 401
 EXPLAIN (costs off) SELECT * FROM pg_temp.f(2)
 --
 EXPLAIN (costs off) SELECT * FROM pg_temp.f($1)
-== 391
+== 402
 SELECT * FROM pg_temp.f(2)
 --
 SELECT * FROM pg_temp.f($1)

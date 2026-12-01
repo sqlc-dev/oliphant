@@ -10,8 +10,8 @@ error type, same fingerprints. Consumers change one import path:
 +import pg_query "github.com/sqlc-dev/oliphant"
 ```
 
-Pinned to **libpg_query `18.0.0`** (PostgreSQL 18.4, patched) — the exact
-build pg_query_go v6.2.2 ships. Every golden in `parser/testdata` derives
+Pinned to **libpg_query `18.1.0`** (PostgreSQL 18.6, patched), built
+against pg_query_go v6.2.2's wrapper. Every golden in `parser/testdata` derives
 from that oracle, byte for byte, and is never edited by hand.
 
 See [`PLAN.md`](PLAN.md) for the full design and [`CLAUDE.md`](CLAUDE.md)

@@ -1636,74 +1636,144 @@ TABLE: name="t2" schema="" table="t2" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 == 213
+drop table t1 cascade
+--
+TABLE: name="t1" schema="" table="t1" ctx=DDL
+STMT: DropStmt
+== 214
+drop table t2
+--
+TABLE: name="t2" schema="" table="t2" ctx=DDL
+STMT: DropStmt
+== 215
+drop table t3
+--
+TABLE: name="t3" schema="" table="t3" ctx=DDL
+STMT: DropStmt
+== 216
+drop table p_t1
+--
+TABLE: name="p_t1" schema="" table="p_t1" ctx=DDL
+STMT: DropStmt
+== 217
+-- A composite type used by the tests below to exercise the asymmetry
+-- between record_ops (per-field equality, the default) and record_image_ops
+-- (bytewise equality): values like row(1.0) and row(1.00) are field-equal
+-- but byte-distinct.
+create type avg_rec as (x numeric)
+--
+STMT: CompositeTypeStmt
+== 218
 -- A unique index proves uniqueness only under its own opfamily.  When the
 -- GROUP BY's eqop comes from a different opfamily with looser equality,
 -- rows the index regards as distinct can collapse into one GROUP BY group,
 -- so the index is not usable for removing redundant columns.
-create type t_rec as (x numeric)
---
-STMT: CompositeTypeStmt
-== 214
-create temp table t_opf (a t_rec not null, b text)
+create temp table t_opf (a avg_rec not null, b text)
 --
 TABLE: name="t_opf" schema="" table="t_opf" ctx=DDL
 STMT: CreateStmt
-== 215
+== 219
 create unique index on t_opf (a record_image_ops)
 --
 TABLE: name="t_opf" schema="" table="t_opf" ctx=DDL
 STMT: IndexStmt
-== 216
+== 220
 -- (1.0) and (1.00) are bytewise distinct but logically equal as records;
 -- the index admits both, but GROUP BY a (default record_ops) would merge
 -- them, so b must be retained as a grouping key.
-insert into t_opf values (row(1.0)::t_rec, 'X'), (row(1.00)::t_rec, 'Y')
+insert into t_opf values (row(1.0)::avg_rec, 'X'), (row(1.00)::avg_rec, 'Y')
 --
 TABLE: name="t_opf" schema="" table="t_opf" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
-== 217
+== 221
 explain (costs off)
 select a, b from t_opf group by a, b order by b
 --
 TABLE: name="t_opf" schema="" table="t_opf" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
-== 218
+== 222
 select a, b from t_opf group by a, b order by b
 --
 TABLE: name="t_opf" schema="" table="t_opf" ctx=Select
 STMT: SelectStmt
-== 219
+== 223
 drop table t_opf
 --
 TABLE: name="t_opf" schema="" table="t_opf" ctx=DDL
 STMT: DropStmt
-== 220
-drop type t_rec
---
-STMT: DropStmt
-== 221
-drop table t1 cascade
---
-TABLE: name="t1" schema="" table="t1" ctx=DDL
-STMT: DropStmt
-== 222
-drop table t2
---
-TABLE: name="t2" schema="" table="t2" ctx=DDL
-STMT: DropStmt
-== 223
-drop table t3
---
-TABLE: name="t3" schema="" table="t3" ctx=DDL
-STMT: DropStmt
 == 224
-drop table p_t1
+-- A HAVING clause that uses an equality operator from a different opfamily
+-- than the GROUP BY's eqop must NOT be pushed down to WHERE.
+create temp table t_having (id int, a avg_rec)
 --
-TABLE: name="p_t1" schema="" table="p_t1" ctx=DDL
-STMT: DropStmt
+TABLE: name="t_having" schema="" table="t_having" ctx=DDL
+STMT: CreateStmt
 == 225
+insert into t_having values
+  (1, row(1.0)::avg_rec),
+  (2, row(1.00)::avg_rec),
+  (3, row(2)::avg_rec)
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=DML
+STMT: InsertStmt
+STMT: SelectStmt
+== 226
+-- the clause must stay in HAVING
+explain (costs off)
+select a, count(*) from t_having group by a having a *= row(1.0)::avg_rec
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: ExplainStmt
+STMT: SelectStmt
+== 227
+select a, count(*) from t_having group by a having a *= row(1.0)::avg_rec
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: SelectStmt
+== 228
+-- the clause must stay in HAVING
+explain (costs off)
+select a, count(*) from t_having group by a having a *= any (array[row(1.0)::avg_rec])
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: ExplainStmt
+STMT: SelectStmt
+== 229
+select a, count(*) from t_having group by a having a *= any (array[row(1.0)::avg_rec])
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: SelectStmt
+== 230
+-- the clause can be pushed down to WHERE
+explain (costs off)
+select a, count(*) from t_having group by a having a = row(1.0)::avg_rec
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: ExplainStmt
+STMT: SelectStmt
+== 231
+select a, count(*) from t_having group by a having a = row(1.0)::avg_rec
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: SelectStmt
+== 232
+drop table t_having
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=DDL
+STMT: DropStmt
+== 233
+drop type avg_rec
+--
+STMT: DropStmt
+== 234
 |--
 -- Test GROUP BY matching of join columns that are type-coerced due to USING
 |--
@@ -1712,37 +1782,37 @@ create temp table t1(f1 int, f2 int)
 --
 TABLE: name="t1" schema="" table="t1" ctx=DDL
 STMT: CreateStmt
-== 226
+== 235
 create temp table t2(f1 bigint, f2 oid)
 --
 TABLE: name="t2" schema="" table="t2" ctx=DDL
 STMT: CreateStmt
-== 227
+== 236
 select f1 from t1 left join t2 using (f1) group by f1
 --
 TABLE: name="t1" schema="" table="t1" ctx=Select
 TABLE: name="t2" schema="" table="t2" ctx=Select
 STMT: SelectStmt
-== 228
+== 237
 select f1 from t1 left join t2 using (f1) group by t1.f1
 --
 TABLE: name="t1" schema="" table="t1" ctx=Select
 TABLE: name="t2" schema="" table="t2" ctx=Select
 STMT: SelectStmt
-== 229
+== 238
 select t1.f1 from t1 left join t2 using (f1) group by t1.f1
 --
 TABLE: name="t1" schema="" table="t1" ctx=Select
 TABLE: name="t2" schema="" table="t2" ctx=Select
 STMT: SelectStmt
-== 230
+== 239
 -- only this one should fail:
 select t1.f1 from t1 left join t2 using (f1) group by f1
 --
 TABLE: name="t1" schema="" table="t1" ctx=Select
 TABLE: name="t2" schema="" table="t2" ctx=Select
 STMT: SelectStmt
-== 231
+== 240
 -- check case where we have to inject nullingrels into coerced join alias
 select f1, count(*) from
 t1 x(x0,x1) left join (t1 left join t2 using(f1)) on (x0 = 0)
@@ -1754,7 +1824,7 @@ TABLE: name="t2" schema="" table="t2" ctx=Select
 ALIAS: "x"="t1"
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
-== 232
+== 241
 -- same, for a RelabelType coercion
 select f2, count(*) from
 t1 x(x0,x1) left join (t1 left join t2 using(f2)) on (x0 = 0)
@@ -1766,7 +1836,7 @@ TABLE: name="t2" schema="" table="t2" ctx=Select
 ALIAS: "x"="t1"
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
-== 233
+== 242
 -- check that we preserve join alias in GROUP BY expressions
 create temp view v1 as
 select f1::int from t1 left join t2 using (f1) group by f1
@@ -1776,22 +1846,22 @@ TABLE: name="t1" schema="" table="t1" ctx=Select
 TABLE: name="t2" schema="" table="t2" ctx=Select
 STMT: ViewStmt
 STMT: SelectStmt
-== 234
+== 243
 select pg_get_viewdef('v1'::regclass)
 --
 FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
 STMT: SelectStmt
-== 235
+== 244
 drop view v1
 --
 STMT: DropStmt
-== 236
+== 245
 drop table t1, t2
 --
 TABLE: name="t1" schema="" table="t1" ctx=DDL
 TABLE: name="t2" schema="" table="t2" ctx=DDL
 STMT: DropStmt
-== 237
+== 246
 |--
 -- Test planner's selection of pathkeys for ORDER BY aggregates
 |--
@@ -1807,7 +1877,7 @@ FUNCTION: name="max" function="max" schema="" ctx=Call
 FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 238
+== 247
 -- Ensure we order by two.  It's a tie between ordering by two and four but
 -- we tiebreak on the aggregate's position.
 explain (costs off)
@@ -1823,7 +1893,7 @@ FUNCTION: name="min" function="min" schema="" ctx=Call
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 239
+== 248
 -- Similar to above, but tiebreak on ordering by four
 explain (costs off)
 select
@@ -1838,7 +1908,7 @@ FUNCTION: name="min" function="min" schema="" ctx=Call
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 240
+== 249
 -- Ensure this one orders by ten since there are 3 aggregates that require ten
 -- vs two that suit two and four.
 explain (costs off)
@@ -1858,7 +1928,7 @@ FUNCTION: name="min" function="min" schema="" ctx=Call
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 241
+== 250
 -- Try a case involving a GROUP BY clause where the GROUP BY column is also
 -- part of an aggregate's ORDER BY clause.  We want a sort order that works
 -- for the GROUP BY along with the first and the last aggregate.
@@ -1875,7 +1945,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 242
+== 251
 -- Ensure that we never choose to provide presorted input to an Aggref with
 -- a volatile function in the ORDER BY / DISTINCT clause.  We want to ensure
 -- these sorts are performed individually rather than at the query level.
@@ -1898,7 +1968,7 @@ FUNCTION: name="random" function="random" schema="" ctx=Call
 FUNCTION: name="random" function="random" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 243
+== 252
 -- Ensure consecutive NULLs are properly treated as distinct from each other
 select array_agg(distinct val)
 from (select null as val from generate_series(1, 2))
@@ -1906,12 +1976,12 @@ from (select null as val from generate_series(1, 2))
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 244
+== 253
 -- Ensure no ordering is requested when enable_presorted_aggregate is off
 set enable_presorted_aggregate to off
 --
 STMT: VariableSetStmt
-== 245
+== 254
 explain (costs off)
 select sum(two order by two) from tenk1
 --
@@ -1919,11 +1989,11 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 246
+== 255
 reset enable_presorted_aggregate
 --
 STMT: VariableSetStmt
-== 247
+== 256
 |--
 -- Test cases with FILTER clause
 |--
@@ -1936,7 +2006,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 248
+== 257
 -- Ensure we presort for RelabelType'd Vars
 explain (costs off)
 select string_agg(distinct f1, ',') filter (where length(f1) > 1)
@@ -1947,7 +2017,7 @@ FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 FUNCTION: name="length" function="length" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 249
+== 258
 -- Ensure we don't presort when the aggregate's argument contains an
 -- explicit cast.
 explain (costs off)
@@ -1959,7 +2029,7 @@ FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 FUNCTION: name="length" function="length" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 250
+== 259
 |--
 -- Test combinations of DISTINCT and/or ORDER BY
 |--
@@ -1969,49 +2039,49 @@ select array_agg(a order by b)
 --
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 251
+== 260
 select array_agg(a order by a)
   from (values (1,4),(2,3),(3,1),(4,2)) v(a,b)
 --
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 252
+== 261
 select array_agg(a order by a desc)
   from (values (1,4),(2,3),(3,1),(4,2)) v(a,b)
 --
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 253
+== 262
 select array_agg(b order by a desc)
   from (values (1,4),(2,3),(3,1),(4,2)) v(a,b)
 --
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 254
+== 263
 select array_agg(distinct a)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
 --
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 255
+== 264
 select array_agg(distinct a order by a)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
 --
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 256
+== 265
 select array_agg(distinct a order by a desc)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
 --
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 257
+== 266
 select array_agg(distinct a order by a desc nulls last)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
 --
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 258
+== 267
 -- multi-arg aggs, strict/nonstrict, distinct/order by
 
 select aggfstr(a,b,c)
@@ -2019,13 +2089,13 @@ select aggfstr(a,b,c)
 --
 FUNCTION: name="aggfstr" function="aggfstr" schema="" ctx=Call
 STMT: SelectStmt
-== 259
+== 268
 select aggfns(a,b,c)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
 --
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 STMT: SelectStmt
-== 260
+== 269
 select aggfstr(distinct a,b,c)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,3) i
@@ -2033,7 +2103,7 @@ select aggfstr(distinct a,b,c)
 FUNCTION: name="aggfstr" function="aggfstr" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 261
+== 270
 select aggfns(distinct a,b,c)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,3) i
@@ -2041,7 +2111,7 @@ select aggfns(distinct a,b,c)
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 262
+== 271
 select aggfstr(distinct a,b,c order by b)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,3) i
@@ -2049,7 +2119,7 @@ select aggfstr(distinct a,b,c order by b)
 FUNCTION: name="aggfstr" function="aggfstr" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 263
+== 272
 select aggfns(distinct a,b,c order by b)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,3) i
@@ -2057,7 +2127,7 @@ select aggfns(distinct a,b,c order by b)
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 264
+== 273
 -- test specific code paths
 
 select aggfns(distinct a,a,c order by c using ~<~,a)
@@ -2067,7 +2137,7 @@ select aggfns(distinct a,a,c order by c using ~<~,a)
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 265
+== 274
 select aggfns(distinct a,a,c order by c using ~<~)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,2) i
@@ -2075,7 +2145,7 @@ select aggfns(distinct a,a,c order by c using ~<~)
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 266
+== 275
 select aggfns(distinct a,a,c order by a)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,2) i
@@ -2083,7 +2153,7 @@ select aggfns(distinct a,a,c order by a)
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 267
+== 276
 select aggfns(distinct a,b,c order by a,c using ~<~,b)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,2) i
@@ -2091,7 +2161,7 @@ select aggfns(distinct a,b,c order by a,c using ~<~,b)
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 268
+== 277
 -- test a more complex permutation that has previous caused issues
 select
     string_agg(distinct 'a', ','),
@@ -2108,72 +2178,11 @@ FUNCTION: name="unnest" function="unnest" schema="" ctx=Call
 FILTER: schema="" table="a" column="id"
 FILTER: schema="" table="b" column="id"
 STMT: SelectStmt
-== 269
+== 278
 -- check node I/O via view creation and usage, also deparsing logic
 
 create view agg_view1 as
   select aggfns(a,b,c)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
-FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
-STMT: ViewStmt
-STMT: SelectStmt
-== 270
-select * from agg_view1
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
-STMT: SelectStmt
-== 271
-select pg_get_viewdef('agg_view1'::regclass)
---
-FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
-STMT: SelectStmt
-== 272
-create or replace view agg_view1 as
-  select aggfns(distinct a,b,c)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
-         generate_series(1,3) i
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
-FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
-FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
-STMT: ViewStmt
-STMT: SelectStmt
-== 273
-select * from agg_view1
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
-STMT: SelectStmt
-== 274
-select pg_get_viewdef('agg_view1'::regclass)
---
-FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
-STMT: SelectStmt
-== 275
-create or replace view agg_view1 as
-  select aggfns(distinct a,b,c order by b)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
-         generate_series(1,3) i
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
-FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
-FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
-STMT: ViewStmt
-STMT: SelectStmt
-== 276
-select * from agg_view1
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
-STMT: SelectStmt
-== 277
-select pg_get_viewdef('agg_view1'::regclass)
---
-FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
-STMT: SelectStmt
-== 278
-create or replace view agg_view1 as
-  select aggfns(a,b,c order by b+1)
     from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
 --
 TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
@@ -2192,11 +2201,13 @@ FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
 STMT: SelectStmt
 == 281
 create or replace view agg_view1 as
-  select aggfns(a,a,c order by b)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+  select aggfns(distinct a,b,c)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
+         generate_series(1,3) i
 --
 TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
+FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: ViewStmt
 STMT: SelectStmt
 == 282
@@ -2211,11 +2222,13 @@ FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
 STMT: SelectStmt
 == 284
 create or replace view agg_view1 as
-  select aggfns(a,b,c order by c using ~<~)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+  select aggfns(distinct a,b,c order by b)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
+         generate_series(1,3) i
 --
 TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
+FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: ViewStmt
 STMT: SelectStmt
 == 285
@@ -2230,13 +2243,11 @@ FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
 STMT: SelectStmt
 == 287
 create or replace view agg_view1 as
-  select aggfns(distinct a,b,c order by a,c using ~<~,b)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
-         generate_series(1,2) i
+  select aggfns(a,b,c order by b+1)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
 --
 TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
-FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: ViewStmt
 STMT: SelectStmt
 == 288
@@ -2250,10 +2261,69 @@ select pg_get_viewdef('agg_view1'::regclass)
 FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
 STMT: SelectStmt
 == 290
+create or replace view agg_view1 as
+  select aggfns(a,a,c order by b)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
+FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
+STMT: ViewStmt
+STMT: SelectStmt
+== 291
+select * from agg_view1
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
+STMT: SelectStmt
+== 292
+select pg_get_viewdef('agg_view1'::regclass)
+--
+FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
+STMT: SelectStmt
+== 293
+create or replace view agg_view1 as
+  select aggfns(a,b,c order by c using ~<~)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
+FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
+STMT: ViewStmt
+STMT: SelectStmt
+== 294
+select * from agg_view1
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
+STMT: SelectStmt
+== 295
+select pg_get_viewdef('agg_view1'::regclass)
+--
+FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
+STMT: SelectStmt
+== 296
+create or replace view agg_view1 as
+  select aggfns(distinct a,b,c order by a,c using ~<~,b)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
+         generate_series(1,2) i
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
+FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
+FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
+STMT: ViewStmt
+STMT: SelectStmt
+== 297
+select * from agg_view1
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
+STMT: SelectStmt
+== 298
+select pg_get_viewdef('agg_view1'::regclass)
+--
+FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
+STMT: SelectStmt
+== 299
 drop view agg_view1
 --
 STMT: DropStmt
-== 291
+== 300
 -- incorrect DISTINCT usage errors
 
 select aggfns(distinct a,b,c order by i)
@@ -2262,77 +2332,77 @@ select aggfns(distinct a,b,c order by i)
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 292
+== 301
 select aggfns(distinct a,b,c order by a,b+1)
   from (values (1,1,'foo')) v(a,b,c), generate_series(1,2) i
 --
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 293
+== 302
 select aggfns(distinct a,b,c order by a,b,i,c)
   from (values (1,1,'foo')) v(a,b,c), generate_series(1,2) i
 --
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 294
+== 303
 select aggfns(distinct a,a,c order by a,b)
   from (values (1,1,'foo')) v(a,b,c), generate_series(1,2) i
 --
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 295
+== 304
 -- string_agg tests
 select string_agg(a,',') from (values('aaaa'),('bbbb'),('cccc')) g(a)
 --
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 296
+== 305
 select string_agg(a,',') from (values('aaaa'),(null),('bbbb'),('cccc')) g(a)
 --
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 297
+== 306
 select string_agg(a,'AB') from (values(null),(null),('bbbb'),('cccc')) g(a)
 --
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 298
+== 307
 select string_agg(a,',') from (values(null),(null)) g(a)
 --
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 299
+== 308
 -- check some implicit casting cases, as per bug #5564
 select string_agg(distinct f1, ',' order by f1) from varchar_tbl
 --
 TABLE: name="varchar_tbl" schema="" table="varchar_tbl" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 300
+== 309
 -- ok
 select string_agg(distinct f1::text, ',' order by f1) from varchar_tbl
 --
 TABLE: name="varchar_tbl" schema="" table="varchar_tbl" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 301
+== 310
 -- not ok
 select string_agg(distinct f1, ',' order by f1::text) from varchar_tbl
 --
 TABLE: name="varchar_tbl" schema="" table="varchar_tbl" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 302
+== 311
 -- not ok
 select string_agg(distinct f1::text, ',' order by f1::text) from varchar_tbl
 --
 TABLE: name="varchar_tbl" schema="" table="varchar_tbl" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 303
+== 312
 -- ok
 
 -- string_agg, min, max bytea tests
@@ -2340,101 +2410,101 @@ create table bytea_test_table(v bytea)
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=DDL
 STMT: CreateStmt
-== 304
+== 313
 select string_agg(v, '') from bytea_test_table
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 305
+== 314
 insert into bytea_test_table values(decode('ff','hex'))
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=DML
 FUNCTION: name="decode" function="decode" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
-== 306
+== 315
 select string_agg(v, '') from bytea_test_table
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 307
+== 316
 insert into bytea_test_table values(decode('aa','hex'))
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=DML
 FUNCTION: name="decode" function="decode" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
-== 308
+== 317
 select string_agg(v, '') from bytea_test_table
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 309
+== 318
 select string_agg(v, NULL) from bytea_test_table
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 310
+== 319
 select string_agg(v, decode('ee', 'hex')) from bytea_test_table
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 FUNCTION: name="decode" function="decode" schema="" ctx=Call
 STMT: SelectStmt
-== 311
+== 320
 select min(v) from bytea_test_table
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: SelectStmt
-== 312
+== 321
 select max(v) from bytea_test_table
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: SelectStmt
-== 313
+== 322
 insert into bytea_test_table values(decode('ffff','hex'))
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=DML
 FUNCTION: name="decode" function="decode" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
-== 314
+== 323
 insert into bytea_test_table values(decode('aaaa','hex'))
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=DML
 FUNCTION: name="decode" function="decode" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
-== 315
+== 324
 select min(v) from bytea_test_table
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: SelectStmt
-== 316
+== 325
 select max(v) from bytea_test_table
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: SelectStmt
-== 317
+== 326
 drop table bytea_test_table
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=DDL
 STMT: DropStmt
-== 318
+== 327
 -- Test parallel string_agg and array_agg
 create table pagg_test (x int, y int) with (autovacuum_enabled = off)
 --
 TABLE: name="pagg_test" schema="" table="pagg_test" ctx=DDL
 STMT: CreateStmt
-== 319
+== 328
 insert into pagg_test
 select (case x % 4 when 1 then null else x end), x % 10
 from generate_series(1,5000) x
@@ -2443,31 +2513,31 @@ TABLE: name="pagg_test" schema="" table="pagg_test" ctx=DML
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
-== 320
+== 329
 set parallel_setup_cost TO 0
 --
 STMT: VariableSetStmt
-== 321
+== 330
 set parallel_tuple_cost TO 0
 --
 STMT: VariableSetStmt
-== 322
+== 331
 set parallel_leader_participation TO 0
 --
 STMT: VariableSetStmt
-== 323
+== 332
 set min_parallel_table_scan_size = 0
 --
 STMT: VariableSetStmt
-== 324
+== 333
 set bytea_output = 'escape'
 --
 STMT: VariableSetStmt
-== 325
+== 334
 set max_parallel_workers_per_gather = 2
 --
 STMT: VariableSetStmt
-== 326
+== 335
 -- create a view as we otherwise have to repeat this query a few times.
 create view v_pagg_test AS
 select
@@ -2522,35 +2592,35 @@ FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: ViewStmt
 STMT: SelectStmt
-== 327
+== 336
 -- Ensure results are correct.
 select * from v_pagg_test order by y
 --
 TABLE: name="v_pagg_test" schema="" table="v_pagg_test" ctx=Select
 STMT: SelectStmt
-== 328
+== 337
 -- Ensure parallel aggregation is actually being used.
 explain (costs off) select * from v_pagg_test order by y
 --
 TABLE: name="v_pagg_test" schema="" table="v_pagg_test" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
-== 329
+== 338
 -- Ensure results are the same without parallel aggregation.
 set max_parallel_workers_per_gather = 0
 --
 STMT: VariableSetStmt
-== 330
+== 339
 select * from v_pagg_test order by y
 --
 TABLE: name="v_pagg_test" schema="" table="v_pagg_test" ctx=Select
 STMT: SelectStmt
-== 331
+== 340
 -- Check that we don't fail on anonymous record types.
 set max_parallel_workers_per_gather = 2
 --
 STMT: VariableSetStmt
-== 332
+== 341
 explain (costs off)
 select array_dims(array_agg(s)) from (select * from pagg_test) s
 --
@@ -2559,48 +2629,48 @@ FUNCTION: name="array_dims" function="array_dims" schema="" ctx=Call
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 333
+== 342
 select array_dims(array_agg(s)) from (select * from pagg_test) s
 --
 TABLE: name="pagg_test" schema="" table="pagg_test" ctx=Select
 FUNCTION: name="array_dims" function="array_dims" schema="" ctx=Call
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 334
+== 343
 -- Clean up
 reset max_parallel_workers_per_gather
 --
 STMT: VariableSetStmt
-== 335
+== 344
 reset bytea_output
 --
 STMT: VariableSetStmt
-== 336
+== 345
 reset min_parallel_table_scan_size
 --
 STMT: VariableSetStmt
-== 337
+== 346
 reset parallel_leader_participation
 --
 STMT: VariableSetStmt
-== 338
+== 347
 reset parallel_tuple_cost
 --
 STMT: VariableSetStmt
-== 339
+== 348
 reset parallel_setup_cost
 --
 STMT: VariableSetStmt
-== 340
+== 349
 drop view v_pagg_test
 --
 STMT: DropStmt
-== 341
+== 350
 drop table pagg_test
 --
 TABLE: name="pagg_test" schema="" table="pagg_test" ctx=DDL
 STMT: DropStmt
-== 342
+== 351
 -- FILTER tests
 
 select min(unique1) filter (where unique1 > 100) from tenk1
@@ -2608,13 +2678,13 @@ select min(unique1) filter (where unique1 > 100) from tenk1
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: SelectStmt
-== 343
+== 352
 select sum(1/ten) filter (where ten > 0) from tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
-== 344
+== 353
 select ten, sum(distinct four) filter (where four::text ~ '123') from onek a
 group by ten
 --
@@ -2622,7 +2692,7 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 ALIAS: "a"="onek"
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
-== 345
+== 354
 select ten, sum(distinct four) filter (where four > 10) from onek a
 group by ten
 having exists (select 1 from onek b where sum(distinct a.four) = b.four)
@@ -2637,18 +2707,18 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FILTER: schema="" table="a" column="four"
 FILTER: schema="" table="b" column="four"
 STMT: SelectStmt
-== 346
+== 355
 select max(foo COLLATE "C") filter (where (bar collate "POSIX") > '0')
 from (values ('a', 'b')) AS v(foo,bar)
 --
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: SelectStmt
-== 347
+== 356
 select any_value(v) filter (where v > 2) from (values (1), (2), (3)) as v (v)
 --
 FUNCTION: name="any_value" function="any_value" schema="" ctx=Call
 STMT: SelectStmt
-== 348
+== 357
 -- outer reference in FILTER (PostgreSQL extension)
 select (select count(*)
         from (values (1)) t0(inner_c))
@@ -2656,7 +2726,7 @@ from (values (2),(3)) t1(outer_c)
 --
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
-== 349
+== 358
 -- inner query is aggregation query
 select (select count(*) filter (where outer_c <> 0)
         from (values (1)) t0(inner_c))
@@ -2664,7 +2734,7 @@ from (values (2),(3)) t1(outer_c)
 --
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
-== 350
+== 359
 -- outer query is aggregation query
 select (select count(inner_c) filter (where outer_c <> 0)
         from (values (1)) t0(inner_c))
@@ -2672,7 +2742,7 @@ from (values (2),(3)) t1(outer_c)
 --
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
-== 351
+== 360
 -- inner query is aggregation query
 select
   (select max((select i.unique2 from tenk1 i where i.unique1 = o.unique1))
@@ -2687,7 +2757,7 @@ FUNCTION: name="max" function="max" schema="" ctx=Call
 FILTER: schema="" table="i" column="unique1"
 FILTER: schema="" table="o" column="unique1"
 STMT: SelectStmt
-== 352
+== 361
 -- outer query is aggregation query
 
 -- subquery in FILTER clause (PostgreSQL extension)
@@ -2699,7 +2769,7 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FILTER: schema="" table="" column="unique1"
 STMT: SelectStmt
-== 353
+== 362
 -- exercise lots of aggregate parts with FILTER
 select aggfns(distinct a,b,c order by a,c using ~<~,b) filter (where a > 1)
     from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
@@ -2708,20 +2778,20 @@ select aggfns(distinct a,b,c order by a,c using ~<~,b) filter (where a > 1)
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 354
+== 363
 -- check handling of bare boolean Var in FILTER
 select max(0) filter (where b1) from bool_test
 --
 TABLE: name="bool_test" schema="" table="bool_test" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: SelectStmt
-== 355
+== 364
 select (select max(0) filter (where b1)) from bool_test
 --
 TABLE: name="bool_test" schema="" table="bool_test" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: SelectStmt
-== 356
+== 365
 -- check for correct detection of nested-aggregate errors in FILTER
 select max(unique1) filter (where sum(ten) > 0) from tenk1
 --
@@ -2729,7 +2799,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
-== 357
+== 366
 select (select max(unique1) filter (where sum(ten) > 0) from int8_tbl) from tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
@@ -2737,14 +2807,14 @@ TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
-== 358
+== 367
 select max(unique1) filter (where bool_or(ten > 0)) from tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 FUNCTION: name="bool_or" function="bool_or" schema="" ctx=Call
 STMT: SelectStmt
-== 359
+== 368
 select (select max(unique1) filter (where bool_or(ten > 0)) from int8_tbl) from tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
@@ -2752,7 +2822,7 @@ TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 FUNCTION: name="bool_or" function="bool_or" schema="" ctx=Call
 STMT: SelectStmt
-== 360
+== 369
 -- ordered-set aggregates
 
 select p, percentile_cont(p) within group (order by x::float8)
@@ -2763,7 +2833,7 @@ group by p order by p
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 361
+== 370
 select p, percentile_cont(p order by p) within group (order by x)  -- error
 from generate_series(1,5) x,
      (values (0::float8),(0.1),(0.25),(0.4),(0.5),(0.6),(0.75),(0.9),(1)) v(p)
@@ -2773,7 +2843,7 @@ ERROR: cannot use multiple ORDER BY clauses with WITHIN GROUP
 CURSORPOS: 41
 FILENAME: gram.y
 FUNCNAME: base_yyparse
-== 362
+== 371
 select p, sum() within group (order by x::float8)  -- error
 from generate_series(1,5) x,
      (values (0::float8),(0.1),(0.25),(0.4),(0.5),(0.6),(0.75),(0.9),(1)) v(p)
@@ -2782,7 +2852,7 @@ group by p order by p
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 363
+== 372
 select p, percentile_cont(p,p)  -- error
 from generate_series(1,5) x,
      (values (0::float8),(0.1),(0.25),(0.4),(0.5),(0.6),(0.75),(0.9),(1)) v(p)
@@ -2791,97 +2861,97 @@ group by p order by p
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 364
+== 373
 select percentile_cont(0.5) within group (order by b) from aggtest
 --
 TABLE: name="aggtest" schema="" table="aggtest" ctx=Select
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 STMT: SelectStmt
-== 365
+== 374
 select percentile_cont(0.5) within group (order by b), sum(b) from aggtest
 --
 TABLE: name="aggtest" schema="" table="aggtest" ctx=Select
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
-== 366
+== 375
 select percentile_cont(0.5) within group (order by thousand) from tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 STMT: SelectStmt
-== 367
+== 376
 select percentile_disc(0.5) within group (order by thousand) from tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
-== 368
+== 377
 select rank(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 --
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: SelectStmt
-== 369
+== 378
 select cume_dist(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 --
 FUNCTION: name="cume_dist" function="cume_dist" schema="" ctx=Call
 STMT: SelectStmt
-== 370
+== 379
 select percent_rank(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4),(5)) v(x)
 --
 FUNCTION: name="percent_rank" function="percent_rank" schema="" ctx=Call
 STMT: SelectStmt
-== 371
+== 380
 select dense_rank(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 --
 FUNCTION: name="dense_rank" function="dense_rank" schema="" ctx=Call
 STMT: SelectStmt
-== 372
+== 381
 select percentile_disc(array[0,0.1,0.25,0.5,0.75,0.9,1]) within group (order by thousand)
 from tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
-== 373
+== 382
 select percentile_cont(array[0,0.25,0.5,0.75,1]) within group (order by thousand)
 from tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 STMT: SelectStmt
-== 374
+== 383
 select percentile_disc(array[[null,1,0.5],[0.75,0.25,null]]) within group (order by thousand)
 from tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
-== 375
+== 384
 select percentile_cont(array[0,1,0.25,0.75,0.5,1,0.3,0.32,0.35,0.38,0.4]) within group (order by x)
 from generate_series(1,6) x
 --
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 376
+== 385
 select ten, mode() within group (order by string4) from tenk1 group by ten
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="mode" function="mode" schema="" ctx=Call
 STMT: SelectStmt
-== 377
+== 386
 select percentile_disc(array[0.25,0.5,0.75]) within group (order by x)
 from unnest('{fred,jim,fred,jack,jill,fred,jill,jim,jim,sheila,jim,sheila}'::text[]) u(x)
 --
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 FUNCTION: name="unnest" function="unnest" schema="" ctx=Call
 STMT: SelectStmt
-== 378
+== 387
 -- check collation propagates up in suitable cases:
 select pg_collation_for(percentile_disc(1) within group (order by x collate "POSIX"))
   from (values ('fred'),('jim')) v(x)
@@ -2889,27 +2959,27 @@ select pg_collation_for(percentile_disc(1) within group (order by x collate "POS
 FUNCTION: name="pg_collation_for" function="pg_collation_for" schema="" ctx=Call
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
-== 379
+== 388
 -- ordered-set aggs created with CREATE AGGREGATE
 select test_rank(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 --
 FUNCTION: name="test_rank" function="test_rank" schema="" ctx=Call
 STMT: SelectStmt
-== 380
+== 389
 select test_percentile_disc(0.5) within group (order by thousand) from tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="test_percentile_disc" function="test_percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
-== 381
+== 390
 -- ordered-set aggs can't use ungrouped vars in direct args:
 select rank(x) within group (order by x) from generate_series(1,5) x
 --
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 382
+== 391
 -- outer-level agg can't use a grouped arg of a lower level, either:
 select array(select percentile_disc(a) within group (order by x)
                from (values (0.3),(0.7)) v(a) group by a)
@@ -2918,7 +2988,7 @@ select array(select percentile_disc(a) within group (order by x)
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 383
+== 392
 -- agg in the direct args is a grouping violation, too:
 select rank(sum(x)) within group (order by x) from generate_series(1,5) x
 --
@@ -2926,50 +2996,50 @@ FUNCTION: name="rank" function="rank" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 384
+== 393
 -- hypothetical-set type unification and argument-count failures:
 select rank(3) within group (order by x) from (values ('fred'),('jim')) v(x)
 --
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: SelectStmt
-== 385
+== 394
 select rank(3) within group (order by stringu1,stringu2) from tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: SelectStmt
-== 386
+== 395
 select rank('fred') within group (order by x) from generate_series(1,5) x
 --
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 387
+== 396
 select rank('adam'::text collate "C") within group (order by x collate "POSIX")
   from (values ('fred'),('jim')) v(x)
 --
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: SelectStmt
-== 388
+== 397
 -- hypothetical-set type unification successes:
 select rank('adam'::varchar) within group (order by x) from (values ('fred'),('jim')) v(x)
 --
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: SelectStmt
-== 389
+== 398
 select rank('3') within group (order by x) from generate_series(1,5) x
 --
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 390
+== 399
 -- divide by zero check
 select percent_rank(0) within group (order by x) from generate_series(1,0) x
 --
 FUNCTION: name="percent_rank" function="percent_rank" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
-== 391
+== 400
 -- deparse and multiple features:
 create view aggordview1 as
 select ten,
@@ -2986,68 +3056,68 @@ FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: ViewStmt
 STMT: SelectStmt
-== 392
+== 401
 select pg_get_viewdef('aggordview1')
 --
 FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
 STMT: SelectStmt
-== 393
+== 402
 select * from aggordview1 order by ten
 --
 TABLE: name="aggordview1" schema="" table="aggordview1" ctx=Select
 STMT: SelectStmt
-== 394
+== 403
 drop view aggordview1
 --
 STMT: DropStmt
-== 395
+== 404
 -- variadic aggregates
 select least_agg(q1,q2) from int8_tbl
 --
 TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 FUNCTION: name="least_agg" function="least_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 396
+== 405
 select least_agg(variadic array[q1,q2]) from int8_tbl
 --
 TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 FUNCTION: name="least_agg" function="least_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 397
+== 406
 select cleast_agg(q1,q2) from int8_tbl
 --
 TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 FUNCTION: name="cleast_agg" function="cleast_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 398
+== 407
 select cleast_agg(4.5,f1) from int4_tbl
 --
 TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 FUNCTION: name="cleast_agg" function="cleast_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 399
+== 408
 select cleast_agg(variadic array[4.5,f1]) from int4_tbl
 --
 TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 FUNCTION: name="cleast_agg" function="cleast_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 400
+== 409
 select pg_typeof(cleast_agg(variadic array[4.5,f1])) from int4_tbl
 --
 TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 FUNCTION: name="pg_typeof" function="pg_typeof" schema="" ctx=Call
 FUNCTION: name="cleast_agg" function="cleast_agg" schema="" ctx=Call
 STMT: SelectStmt
-== 401
+== 410
 -- test aggregates with common transition functions share the same states
 begin work
 --
 STMT: TransactionStmt
-== 402
+== 411
 create type avg_state as (total bigint, count bigint)
 --
 STMT: CompositeTypeStmt
-== 403
+== 412
 create or replace function avg_transfn(state avg_state, n int) returns avg_state as
 $$
 declare new_state avg_state;
@@ -3072,7 +3142,7 @@ $$ language plpgsql
 --
 FUNCTION: name="avg_transfn" function="avg_transfn" schema="" ctx=DDL
 STMT: CreateFunctionStmt
-== 404
+== 413
 create function avg_finalfn(state avg_state) returns int4 as
 $$
 begin
@@ -3086,7 +3156,7 @@ $$ language plpgsql
 --
 FUNCTION: name="avg_finalfn" function="avg_finalfn" schema="" ctx=DDL
 STMT: CreateFunctionStmt
-== 405
+== 414
 create function sum_finalfn(state avg_state) returns int4 as
 $$
 begin
@@ -3100,7 +3170,7 @@ $$ language plpgsql
 --
 FUNCTION: name="sum_finalfn" function="sum_finalfn" schema="" ctx=DDL
 STMT: CreateFunctionStmt
-== 406
+== 415
 create aggregate my_avg(int4)
 (
    stype = avg_state,
@@ -3109,7 +3179,7 @@ create aggregate my_avg(int4)
 )
 --
 STMT: DefineStmt
-== 407
+== 416
 create aggregate my_sum(int4)
 (
    stype = avg_state,
@@ -3118,49 +3188,49 @@ create aggregate my_sum(int4)
 )
 --
 STMT: DefineStmt
-== 408
+== 417
 -- aggregate state should be shared as aggs are the same.
 select my_avg(one),my_avg(one) from (values(1),(3)) t(one)
 --
 FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 STMT: SelectStmt
-== 409
+== 418
 -- aggregate state should be shared as transfn is the same for both aggs.
 select my_avg(one),my_sum(one) from (values(1),(3)) t(one)
 --
 FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 STMT: SelectStmt
-== 410
+== 419
 -- same as previous one, but with DISTINCT, which requires sorting the input.
 select my_avg(distinct one),my_sum(distinct one) from (values(1),(3),(1)) t(one)
 --
 FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 STMT: SelectStmt
-== 411
+== 420
 -- shouldn't share states due to the distinctness not matching.
 select my_avg(distinct one),my_sum(one) from (values(1),(3)) t(one)
 --
 FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 STMT: SelectStmt
-== 412
+== 421
 -- shouldn't share states due to the filter clause not matching.
 select my_avg(one) filter (where one > 1),my_sum(one) from (values(1),(3)) t(one)
 --
 FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 STMT: SelectStmt
-== 413
+== 422
 -- this should not share the state due to different input columns.
 select my_avg(one),my_sum(two) from (values(1,2),(3,4)) t(one,two)
 --
 FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 STMT: SelectStmt
-== 414
+== 423
 -- exercise cases where OSAs share state
 select
   percentile_cont(0.5) within group (order by a),
@@ -3170,7 +3240,7 @@ from (values(1::float8),(3),(5),(7)) t(a)
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
-== 415
+== 424
 select
   percentile_cont(0.25) within group (order by a),
   percentile_disc(0.5) within group (order by a)
@@ -3179,7 +3249,7 @@ from (values(1::float8),(3),(5),(7)) t(a)
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
-== 416
+== 425
 -- these can't share state currently
 select
   rank(4) within group (order by a),
@@ -3189,7 +3259,7 @@ from (values(1),(3),(5),(7)) t(a)
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 FUNCTION: name="dense_rank" function="dense_rank" schema="" ctx=Call
 STMT: SelectStmt
-== 417
+== 426
 -- test that aggs with the same sfunc and initcond share the same agg state
 create aggregate my_sum_init(int4)
 (
@@ -3200,7 +3270,7 @@ create aggregate my_sum_init(int4)
 )
 --
 STMT: DefineStmt
-== 418
+== 427
 create aggregate my_avg_init(int4)
 (
    stype = avg_state,
@@ -3210,7 +3280,7 @@ create aggregate my_avg_init(int4)
 )
 --
 STMT: DefineStmt
-== 419
+== 428
 create aggregate my_avg_init2(int4)
 (
    stype = avg_state,
@@ -3220,31 +3290,31 @@ create aggregate my_avg_init2(int4)
 )
 --
 STMT: DefineStmt
-== 420
+== 429
 -- state should be shared if INITCONDs are matching
 select my_sum_init(one),my_avg_init(one) from (values(1),(3)) t(one)
 --
 FUNCTION: name="my_sum_init" function="my_sum_init" schema="" ctx=Call
 FUNCTION: name="my_avg_init" function="my_avg_init" schema="" ctx=Call
 STMT: SelectStmt
-== 421
+== 430
 -- Varying INITCONDs should cause the states not to be shared.
 select my_sum_init(one),my_avg_init2(one) from (values(1),(3)) t(one)
 --
 FUNCTION: name="my_sum_init" function="my_sum_init" schema="" ctx=Call
 FUNCTION: name="my_avg_init2" function="my_avg_init2" schema="" ctx=Call
 STMT: SelectStmt
-== 422
+== 431
 rollback
 --
 STMT: TransactionStmt
-== 423
+== 432
 -- test aggregate state sharing to ensure it works if one aggregate has a
 -- finalfn and the other one has none.
 begin work
 --
 STMT: TransactionStmt
-== 424
+== 433
 create or replace function sum_transfn(state int4, n int4) returns int4 as
 $$
 declare new_state int4;
@@ -3267,7 +3337,7 @@ $$ language plpgsql
 --
 FUNCTION: name="sum_transfn" function="sum_transfn" schema="" ctx=DDL
 STMT: CreateFunctionStmt
-== 425
+== 434
 create function halfsum_finalfn(state int4) returns int4 as
 $$
 begin
@@ -3281,7 +3351,7 @@ $$ language plpgsql
 --
 FUNCTION: name="halfsum_finalfn" function="halfsum_finalfn" schema="" ctx=DDL
 STMT: CreateFunctionStmt
-== 426
+== 435
 create aggregate my_sum(int4)
 (
    stype = int4,
@@ -3289,7 +3359,7 @@ create aggregate my_sum(int4)
 )
 --
 STMT: DefineStmt
-== 427
+== 436
 create aggregate my_half_sum(int4)
 (
    stype = int4,
@@ -3298,18 +3368,18 @@ create aggregate my_half_sum(int4)
 )
 --
 STMT: DefineStmt
-== 428
+== 437
 -- Agg state should be shared even though my_sum has no finalfn
 select my_sum(one),my_half_sum(one) from (values(1),(2),(3),(4)) t(one)
 --
 FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 FUNCTION: name="my_half_sum" function="my_half_sum" schema="" ctx=Call
 STMT: SelectStmt
-== 429
+== 438
 rollback
 --
 STMT: TransactionStmt
-== 430
+== 439
 -- test that the aggregate transition logic correctly handles
 -- transition / combine functions returning NULL
 
@@ -3317,7 +3387,7 @@ STMT: TransactionStmt
 BEGIN
 --
 STMT: TransactionStmt
-== 431
+== 440
 CREATE FUNCTION balkifnull(int8, int4)
 RETURNS int8
 STRICT
@@ -3331,7 +3401,7 @@ END$$
 --
 FUNCTION: name="balkifnull" function="balkifnull" schema="" ctx=DDL
 STMT: CreateFunctionStmt
-== 432
+== 441
 CREATE AGGREGATE balk(int4)
 (
     SFUNC = balkifnull(int8, int4),
@@ -3341,17 +3411,17 @@ CREATE AGGREGATE balk(int4)
 )
 --
 STMT: DefineStmt
-== 433
+== 442
 SELECT balk(hundred) FROM tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="balk" function="balk" schema="" ctx=Call
 STMT: SelectStmt
-== 434
+== 443
 ROLLBACK
 --
 STMT: TransactionStmt
-== 435
+== 444
 -- GROUP BY optimization by reordering GROUP BY clauses
 CREATE TABLE btg AS SELECT
   i % 10 AS x,
@@ -3364,25 +3434,25 @@ TABLE: name="btg" schema="" table="btg" ctx=DDL
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 436
+== 445
 CREATE INDEX btg_x_y_idx ON btg(x, y)
 --
 TABLE: name="btg" schema="" table="btg" ctx=DDL
 STMT: IndexStmt
-== 437
+== 446
 ANALYZE btg
 --
 TABLE: name="btg" schema="" table="btg" ctx=DDL
 STMT: VacuumStmt
-== 438
+== 447
 SET enable_hashagg = off
 --
 STMT: VariableSetStmt
-== 439
+== 448
 SET enable_seqscan = off
 --
 STMT: VariableSetStmt
-== 440
+== 449
 -- Utilize the ordering of index scan to avoid a Sort operation
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM btg GROUP BY y, x
@@ -3391,7 +3461,7 @@ TABLE: name="btg" schema="" table="btg" ctx=Select
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 441
+== 450
 -- Engage incremental sort
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM btg GROUP BY z, y, w, x
@@ -3400,7 +3470,7 @@ TABLE: name="btg" schema="" table="btg" ctx=Select
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 442
+== 451
 -- Utilize the ordering of subquery scan to avoid a Sort operation
 EXPLAIN (COSTS OFF) SELECT count(*)
 FROM (SELECT * FROM btg ORDER BY x, y, w, z) AS q1
@@ -3410,16 +3480,16 @@ TABLE: name="btg" schema="" table="btg" ctx=Select
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 443
+== 452
 -- Utilize the ordering of merge join to avoid a Sort operation
 SET enable_hashjoin = off
 --
 STMT: VariableSetStmt
-== 444
+== 453
 SET enable_nestloop = off
 --
 STMT: VariableSetStmt
-== 445
+== 454
 EXPLAIN (COSTS OFF)
 SELECT count(*)
   FROM btg t1 JOIN btg t2 ON t1.w = t2.w AND t1.x = t2.x AND t1.z = t2.z
@@ -3432,15 +3502,15 @@ ALIAS: "t2"="btg"
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 446
+== 455
 RESET enable_nestloop
 --
 STMT: VariableSetStmt
-== 447
+== 456
 RESET enable_hashjoin
 --
 STMT: VariableSetStmt
-== 448
+== 457
 -- Should work with and without GROUP-BY optimization
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM btg GROUP BY w, x, z, y ORDER BY y, x, z, w
@@ -3449,7 +3519,7 @@ TABLE: name="btg" schema="" table="btg" ctx=Select
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 449
+== 458
 -- Utilize incremental sort to make the ORDER BY rule a bit cheaper
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM btg GROUP BY w, x, y, z ORDER BY x*x, z
@@ -3458,14 +3528,14 @@ TABLE: name="btg" schema="" table="btg" ctx=Select
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 450
+== 459
 -- Test the case where the number of incoming subtree path keys is more than
 -- the number of grouping keys.
 CREATE INDEX btg_y_x_w_idx ON btg(y, x, w)
 --
 TABLE: name="btg" schema="" table="btg" ctx=DDL
 STMT: IndexStmt
-== 451
+== 460
 EXPLAIN (VERBOSE, COSTS OFF)
 SELECT y, x, array_agg(distinct w)
   FROM btg WHERE y < 0 GROUP BY x, y
@@ -3475,7 +3545,7 @@ FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 FILTER: schema="" table="" column="y"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 452
+== 461
 -- Ensure that we do not select the aggregate pathkeys instead of the grouping
 -- pathkeys
 CREATE TABLE group_agg_pk AS SELECT
@@ -3490,20 +3560,20 @@ TABLE: name="group_agg_pk" schema="" table="group_agg_pk" ctx=DDL
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 453
+== 462
 ANALYZE group_agg_pk
 --
 TABLE: name="group_agg_pk" schema="" table="group_agg_pk" ctx=DDL
 STMT: VacuumStmt
-== 454
+== 463
 SET enable_nestloop = off
 --
 STMT: VariableSetStmt
-== 455
+== 464
 SET enable_hashjoin = off
 --
 STMT: VariableSetStmt
-== 456
+== 465
 EXPLAIN (COSTS OFF)
 SELECT avg(c1.f ORDER BY c1.x, c1.y)
 FROM group_agg_pk c1 JOIN group_agg_pk c2 ON c1.x = c2.x
@@ -3516,7 +3586,7 @@ ALIAS: "c2"="group_agg_pk"
 FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 457
+== 466
 SELECT avg(c1.f ORDER BY c1.x, c1.y)
 FROM group_agg_pk c1 JOIN group_agg_pk c2 ON c1.x = c2.x
 GROUP BY c1.w, c1.z
@@ -3527,7 +3597,7 @@ ALIAS: "c1"="group_agg_pk"
 ALIAS: "c2"="group_agg_pk"
 FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: SelectStmt
-== 458
+== 467
 -- Pathkeys, built in a subtree, can be used to optimize GROUP-BY clause
 -- ordering.  Also, here we check that it doesn't depend on the initial clause
 -- order in the GROUP-BY list.
@@ -3543,7 +3613,7 @@ ALIAS: "c1"="group_agg_pk"
 ALIAS: "c2"="group_agg_pk"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 459
+== 468
 EXPLAIN (COSTS OFF)
 SELECT c1.y,c1.x FROM group_agg_pk c1
   JOIN group_agg_pk c2
@@ -3556,44 +3626,44 @@ ALIAS: "c1"="group_agg_pk"
 ALIAS: "c2"="group_agg_pk"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 460
+== 469
 RESET enable_nestloop
 --
 STMT: VariableSetStmt
-== 461
+== 470
 RESET enable_hashjoin
 --
 STMT: VariableSetStmt
-== 462
+== 471
 DROP TABLE group_agg_pk
 --
 TABLE: name="group_agg_pk" schema="" table="group_agg_pk" ctx=DDL
 STMT: DropStmt
-== 463
+== 472
 -- Test the case where the ordering of the scan matches the ordering within the
 -- aggregate but cannot be found in the group-by list
 CREATE TABLE agg_sort_order (c1 int PRIMARY KEY, c2 int)
 --
 TABLE: name="agg_sort_order" schema="" table="agg_sort_order" ctx=DDL
 STMT: CreateStmt
-== 464
+== 473
 CREATE UNIQUE INDEX agg_sort_order_c2_idx ON agg_sort_order(c2)
 --
 TABLE: name="agg_sort_order" schema="" table="agg_sort_order" ctx=DDL
 STMT: IndexStmt
-== 465
+== 474
 INSERT INTO agg_sort_order SELECT i, i FROM generate_series(1,100)i
 --
 TABLE: name="agg_sort_order" schema="" table="agg_sort_order" ctx=DML
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
-== 466
+== 475
 ANALYZE agg_sort_order
 --
 TABLE: name="agg_sort_order" schema="" table="agg_sort_order" ctx=DDL
 STMT: VacuumStmt
-== 467
+== 476
 EXPLAIN (COSTS OFF)
 SELECT array_agg(c1 ORDER BY c2),c2
 FROM agg_sort_order WHERE c2 < 100 GROUP BY c1 ORDER BY 2
@@ -3603,32 +3673,32 @@ FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 FILTER: schema="" table="" column="c2"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 468
+== 477
 DROP TABLE agg_sort_order CASCADE
 --
 TABLE: name="agg_sort_order" schema="" table="agg_sort_order" ctx=DDL
 STMT: DropStmt
-== 469
+== 478
 DROP TABLE btg
 --
 TABLE: name="btg" schema="" table="btg" ctx=DDL
 STMT: DropStmt
-== 470
+== 479
 RESET enable_hashagg
 --
 STMT: VariableSetStmt
-== 471
+== 480
 RESET enable_seqscan
 --
 STMT: VariableSetStmt
-== 472
+== 481
 -- Secondly test the case of a parallel aggregate combiner function
 -- returning NULL. For that use normal transition function, but a
 -- combiner function returning NULL.
 BEGIN
 --
 STMT: TransactionStmt
-== 473
+== 482
 CREATE FUNCTION balkifnull(int8, int8)
 RETURNS int8
 PARALLEL SAFE
@@ -3643,7 +3713,7 @@ END$$
 --
 FUNCTION: name="balkifnull" function="balkifnull" schema="" ctx=DDL
 STMT: CreateFunctionStmt
-== 474
+== 483
 CREATE AGGREGATE balk(int4)
 (
     SFUNC = int4_sum(int8, int4),
@@ -3654,43 +3724,43 @@ CREATE AGGREGATE balk(int4)
 )
 --
 STMT: DefineStmt
-== 475
+== 484
 -- force use of parallelism
 ALTER TABLE tenk1 set (parallel_workers = 4)
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=DDL
 STMT: AlterTableStmt
-== 476
+== 485
 SET LOCAL parallel_setup_cost=0
 --
 STMT: VariableSetStmt
-== 477
+== 486
 SET LOCAL max_parallel_workers_per_gather=4
 --
 STMT: VariableSetStmt
-== 478
+== 487
 EXPLAIN (COSTS OFF) SELECT balk(hundred) FROM tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="balk" function="balk" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 479
+== 488
 SELECT balk(hundred) FROM tenk1
 --
 TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="balk" function="balk" schema="" ctx=Call
 STMT: SelectStmt
-== 480
+== 489
 ROLLBACK
 --
 STMT: TransactionStmt
-== 481
+== 490
 -- test multiple usage of an aggregate whose finalfn returns a R/W datum
 BEGIN
 --
 STMT: TransactionStmt
-== 482
+== 491
 CREATE FUNCTION rwagg_sfunc(x anyarray, y anyarray) RETURNS anyarray
 LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN
@@ -3700,7 +3770,7 @@ $$
 --
 FUNCTION: name="rwagg_sfunc" function="rwagg_sfunc" schema="" ctx=DDL
 STMT: CreateFunctionStmt
-== 483
+== 492
 CREATE FUNCTION rwagg_finalfunc(x anyarray) RETURNS anyarray
 LANGUAGE plpgsql STRICT IMMUTABLE AS $$
 DECLARE
@@ -3714,7 +3784,7 @@ $$
 --
 FUNCTION: name="rwagg_finalfunc" function="rwagg_finalfunc" schema="" ctx=DDL
 STMT: CreateFunctionStmt
-== 484
+== 493
 CREATE AGGREGATE rwagg(anyarray) (
     STYPE = anyarray,
     SFUNC = rwagg_sfunc,
@@ -3722,7 +3792,7 @@ CREATE AGGREGATE rwagg(anyarray) (
 )
 --
 STMT: DefineStmt
-== 485
+== 494
 CREATE FUNCTION eatarray(x real[]) RETURNS real[]
 LANGUAGE plpgsql STRICT IMMUTABLE AS $$
 BEGIN
@@ -3733,7 +3803,7 @@ $$
 --
 FUNCTION: name="eatarray" function="eatarray" schema="" ctx=DDL
 STMT: CreateFunctionStmt
-== 486
+== 495
 SELECT eatarray(rwagg(ARRAY[1.0::real])), eatarray(rwagg(ARRAY[1.0::real]))
 --
 FUNCTION: name="eatarray" function="eatarray" schema="" ctx=Call
@@ -3741,40 +3811,40 @@ FUNCTION: name="rwagg" function="rwagg" schema="" ctx=Call
 FUNCTION: name="eatarray" function="eatarray" schema="" ctx=Call
 FUNCTION: name="rwagg" function="rwagg" schema="" ctx=Call
 STMT: SelectStmt
-== 487
+== 496
 ROLLBACK
 --
 STMT: TransactionStmt
-== 488
+== 497
 -- test coverage for aggregate combine/serial/deserial functions
 BEGIN
 --
 STMT: TransactionStmt
-== 489
+== 498
 SET parallel_setup_cost = 0
 --
 STMT: VariableSetStmt
-== 490
+== 499
 SET parallel_tuple_cost = 0
 --
 STMT: VariableSetStmt
-== 491
+== 500
 SET min_parallel_table_scan_size = 0
 --
 STMT: VariableSetStmt
-== 492
+== 501
 SET max_parallel_workers_per_gather = 4
 --
 STMT: VariableSetStmt
-== 493
+== 502
 SET parallel_leader_participation = off
 --
 STMT: VariableSetStmt
-== 494
+== 503
 SET enable_indexonlyscan = off
 --
 STMT: VariableSetStmt
-== 495
+== 504
 -- variance(int4) covers numeric_poly_combine
 -- sum(int8) covers int8_avg_combine
 -- regr_count(float8, float8) covers int8inc_float8_float8 and aggregates with > 1 arg
@@ -3794,7 +3864,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="regr_count" function="regr_count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 496
+== 505
 SELECT variance(unique1::int4), sum(unique1::int8), regr_count(unique1::float8, unique1::float8)
 FROM (SELECT * FROM tenk1
       UNION ALL SELECT * FROM tenk1
@@ -3809,7 +3879,7 @@ FUNCTION: name="variance" function="variance" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="regr_count" function="regr_count" schema="" ctx=Call
 STMT: SelectStmt
-== 497
+== 506
 -- variance(int8) covers numeric_combine
 -- avg(numeric) covers numeric_avg_combine
 EXPLAIN (COSTS OFF, VERBOSE)
@@ -3827,7 +3897,7 @@ FUNCTION: name="variance" function="variance" schema="" ctx=Call
 FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 498
+== 507
 SELECT variance(unique1::int8), avg(unique1::numeric)
 FROM (SELECT * FROM tenk1
       UNION ALL SELECT * FROM tenk1
@@ -3841,17 +3911,17 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="variance" function="variance" schema="" ctx=Call
 FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: SelectStmt
-== 499
+== 508
 ROLLBACK
 --
 STMT: TransactionStmt
-== 500
+== 509
 -- test coverage for dense_rank
 SELECT dense_rank(x) WITHIN GROUP (ORDER BY x) FROM (VALUES (1),(1),(2),(2),(3),(3)) v(x) GROUP BY (x) ORDER BY 1
 --
 FUNCTION: name="dense_rank" function="dense_rank" schema="" ctx=Call
 STMT: SelectStmt
-== 501
+== 510
 -- Ensure that the STRICT checks for aggregates does not take NULLness
 -- of ORDER BY columns into account. See bug report around
 -- 2a505161-2727-2473-7c46-591ed108ac52@email.cz
@@ -3859,12 +3929,12 @@ SELECT min(x ORDER BY y) FROM (VALUES(1, NULL)) AS d(x,y)
 --
 FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: SelectStmt
-== 502
+== 511
 SELECT min(x ORDER BY y) FROM (VALUES(1, 2)) AS d(x,y)
 --
 FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: SelectStmt
-== 503
+== 512
 -- check collation-sensitive matching between grouping expressions
 select v||'a', case v||'a' when 'aa' then 1 else 0 end, count(*)
   from unnest(array['a','b']) u(v)
@@ -3873,7 +3943,7 @@ select v||'a', case v||'a' when 'aa' then 1 else 0 end, count(*)
 FUNCTION: name="count" function="count" schema="" ctx=Call
 FUNCTION: name="unnest" function="unnest" schema="" ctx=Call
 STMT: SelectStmt
-== 504
+== 513
 select v||'a', case when v||'a' = 'aa' then 1 else 0 end, count(*)
   from unnest(array['a','b']) u(v)
  group by v||'a' order by 1
@@ -3881,7 +3951,7 @@ select v||'a', case when v||'a' = 'aa' then 1 else 0 end, count(*)
 FUNCTION: name="count" function="count" schema="" ctx=Call
 FUNCTION: name="unnest" function="unnest" schema="" ctx=Call
 STMT: SelectStmt
-== 505
+== 514
 |--
 -- Hash Aggregation Spill tests
 |--
@@ -3889,11 +3959,11 @@ STMT: SelectStmt
 set enable_sort=false
 --
 STMT: VariableSetStmt
-== 506
+== 515
 set work_mem='64kB'
 --
 STMT: VariableSetStmt
-== 507
+== 516
 select unique1, count(*), sum(twothousand) from tenk1
 group by unique1
 having sum(fivethous) > 4975
@@ -3905,15 +3975,15 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
-== 508
+== 517
 set work_mem to default
 --
 STMT: VariableSetStmt
-== 509
+== 518
 set enable_sort to default
 --
 STMT: VariableSetStmt
-== 510
+== 519
 |--
 -- Compare results between plans using sorting and plans using hash
 -- aggregation. Force spilling in both cases by setting work_mem low.
@@ -3922,7 +3992,7 @@ STMT: VariableSetStmt
 set work_mem='64kB'
 --
 STMT: VariableSetStmt
-== 511
+== 520
 create table agg_data_2k as
 select g from generate_series(0, 1999) g
 --
@@ -3930,12 +4000,12 @@ TABLE: name="agg_data_2k" schema="" table="agg_data_2k" ctx=DDL
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 512
+== 521
 analyze agg_data_2k
 --
 TABLE: name="agg_data_2k" schema="" table="agg_data_2k" ctx=DDL
 STMT: VacuumStmt
-== 513
+== 522
 create table agg_data_20k as
 select g from generate_series(0, 19999) g
 --
@@ -3943,22 +4013,22 @@ TABLE: name="agg_data_20k" schema="" table="agg_data_20k" ctx=DDL
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 514
+== 523
 analyze agg_data_20k
 --
 TABLE: name="agg_data_20k" schema="" table="agg_data_20k" ctx=DDL
 STMT: VacuumStmt
-== 515
+== 524
 -- Produce results with sorting.
 
 set enable_hashagg = false
 --
 STMT: VariableSetStmt
-== 516
+== 525
 set jit_above_cost = 0
 --
 STMT: VariableSetStmt
-== 517
+== 526
 explain (costs off)
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
   from agg_data_20k group by g%10000
@@ -3968,7 +4038,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 518
+== 527
 create table agg_group_1 as
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
   from agg_data_20k group by g%10000
@@ -3979,7 +4049,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 519
+== 528
 create table agg_group_2 as
 select * from
   (values (100), (300), (500)) as r(a),
@@ -3999,11 +4069,11 @@ FILTER: schema="" table="" column="g"
 FILTER: schema="" table="r" column="a"
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 520
+== 529
 set jit_above_cost to default
 --
 STMT: VariableSetStmt
-== 521
+== 530
 create table agg_group_3 as
 select (g/2)::numeric as c1, sum(7::int4) as c2, count(*) as c3
   from agg_data_2k group by g/2
@@ -4014,7 +4084,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 522
+== 531
 create table agg_group_4 as
 select (g/2)::numeric as c1, array_agg(g::numeric) as c2, count(*) as c3
   from agg_data_2k group by g/2
@@ -4025,21 +4095,21 @@ FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 523
+== 532
 -- Produce results with hash aggregation
 
 set enable_hashagg = true
 --
 STMT: VariableSetStmt
-== 524
+== 533
 set enable_sort = false
 --
 STMT: VariableSetStmt
-== 525
+== 534
 set jit_above_cost = 0
 --
 STMT: VariableSetStmt
-== 526
+== 535
 explain (costs off)
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
   from agg_data_20k group by g%10000
@@ -4049,7 +4119,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 527
+== 536
 create table agg_hash_1 as
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
   from agg_data_20k group by g%10000
@@ -4060,7 +4130,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 528
+== 537
 create table agg_hash_2 as
 select * from
   (values (100), (300), (500)) as r(a),
@@ -4080,11 +4150,11 @@ FILTER: schema="" table="" column="g"
 FILTER: schema="" table="r" column="a"
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 529
+== 538
 set jit_above_cost to default
 --
 STMT: VariableSetStmt
-== 530
+== 539
 create table agg_hash_3 as
 select (g/2)::numeric as c1, sum(7::int4) as c2, count(*) as c3
   from agg_data_2k group by g/2
@@ -4095,7 +4165,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 531
+== 540
 create table agg_hash_4 as
 select (g/2)::numeric as c1, array_agg(g::numeric) as c2, count(*) as c3
   from agg_data_2k group by g/2
@@ -4106,15 +4176,15 @@ FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-== 532
+== 541
 set enable_sort = true
 --
 STMT: VariableSetStmt
-== 533
+== 542
 set work_mem to default
 --
 STMT: VariableSetStmt
-== 534
+== 543
 -- Compare group aggregation results to hash aggregation results
 
 (select * from agg_hash_1 except select * from agg_group_1)
@@ -4126,7 +4196,7 @@ TABLE: name="agg_group_1" schema="" table="agg_group_1" ctx=Select
 TABLE: name="agg_group_1" schema="" table="agg_group_1" ctx=Select
 TABLE: name="agg_hash_1" schema="" table="agg_hash_1" ctx=Select
 STMT: SelectStmt
-== 535
+== 544
 (select * from agg_hash_2 except select * from agg_group_2)
   union all
 (select * from agg_group_2 except select * from agg_hash_2)
@@ -4136,7 +4206,7 @@ TABLE: name="agg_group_2" schema="" table="agg_group_2" ctx=Select
 TABLE: name="agg_group_2" schema="" table="agg_group_2" ctx=Select
 TABLE: name="agg_hash_2" schema="" table="agg_hash_2" ctx=Select
 STMT: SelectStmt
-== 536
+== 545
 (select * from agg_hash_3 except select * from agg_group_3)
   union all
 (select * from agg_group_3 except select * from agg_hash_3)
@@ -4146,7 +4216,7 @@ TABLE: name="agg_group_3" schema="" table="agg_group_3" ctx=Select
 TABLE: name="agg_group_3" schema="" table="agg_group_3" ctx=Select
 TABLE: name="agg_hash_3" schema="" table="agg_hash_3" ctx=Select
 STMT: SelectStmt
-== 537
+== 546
 (select * from agg_hash_4 except select * from agg_group_4)
   union all
 (select * from agg_group_4 except select * from agg_hash_4)
@@ -4156,42 +4226,42 @@ TABLE: name="agg_group_4" schema="" table="agg_group_4" ctx=Select
 TABLE: name="agg_group_4" schema="" table="agg_group_4" ctx=Select
 TABLE: name="agg_hash_4" schema="" table="agg_hash_4" ctx=Select
 STMT: SelectStmt
-== 538
+== 547
 drop table agg_group_1
 --
 TABLE: name="agg_group_1" schema="" table="agg_group_1" ctx=DDL
 STMT: DropStmt
-== 539
+== 548
 drop table agg_group_2
 --
 TABLE: name="agg_group_2" schema="" table="agg_group_2" ctx=DDL
 STMT: DropStmt
-== 540
+== 549
 drop table agg_group_3
 --
 TABLE: name="agg_group_3" schema="" table="agg_group_3" ctx=DDL
 STMT: DropStmt
-== 541
+== 550
 drop table agg_group_4
 --
 TABLE: name="agg_group_4" schema="" table="agg_group_4" ctx=DDL
 STMT: DropStmt
-== 542
+== 551
 drop table agg_hash_1
 --
 TABLE: name="agg_hash_1" schema="" table="agg_hash_1" ctx=DDL
 STMT: DropStmt
-== 543
+== 552
 drop table agg_hash_2
 --
 TABLE: name="agg_hash_2" schema="" table="agg_hash_2" ctx=DDL
 STMT: DropStmt
-== 544
+== 553
 drop table agg_hash_3
 --
 TABLE: name="agg_hash_3" schema="" table="agg_hash_3" ctx=DDL
 STMT: DropStmt
-== 545
+== 554
 drop table agg_hash_4
 --
 TABLE: name="agg_hash_4" schema="" table="agg_hash_4" ctx=DDL

@@ -74,6 +74,13 @@ func extractCStrings(src string) ([]string, error) {
 			i += end + 2
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 			i++
+		case strings.HasPrefix(src[i:], "NULL"):
+			// Trailing NULL sentinel (parse_tests.c since libpg_query
+			// 18.1.0): the runner stops there, so the array ends too.
+			if inEntry {
+				entries = append(entries, cur.String())
+			}
+			return entries, nil
 		default:
 			return nil, fmt.Errorf("unexpected byte %q in tests[] array", c)
 		}

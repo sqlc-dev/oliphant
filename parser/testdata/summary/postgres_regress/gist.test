@@ -532,42 +532,114 @@ FUNCTION: name="circle" function="circle" schema="" ctx=Call
 FUNCTION: name="point" function="point" schema="" ctx=Call
 STMT: SelectStmt
 == 054
+-- Test that an index-only scan deforms the tuple it reconstructs with the
+-- descriptor the AM formed it with, not the scan slot's descriptor.
+create temp table gist_ios_tupdesc (a inet, r numrange)
+--
+TABLE: name="gist_ios_tupdesc" schema="" table="gist_ios_tupdesc" ctx=DDL
+STMT: CreateStmt
+== 055
+-- range_ops forms its tuples using the opclass input type, the polymorphic
+-- anyrange (alignment 'd'), while the scan slot uses the actual range type
+-- numrange (alignment 'i').  A buggy implementation will incorrectly access
+-- the r/numrange column at the wrong offset.
+|--
+-- The range bounds are made long so the value needs a four-byte varlena
+-- header; shorter values get a one-byte header and are stored without
+-- alignment padding, which would mask the problem.
+insert into gist_ios_tupdesc
+values (
+        '::1', -- shifts "r" datum value to differing offset
+        numrange(repeat('7', 200)::numeric, repeat('8', 200)::numeric))
+--
+TABLE: name="gist_ios_tupdesc" schema="" table="gist_ios_tupdesc" ctx=DML
+FUNCTION: name="numrange" function="numrange" schema="" ctx=Call
+FUNCTION: name="repeat" function="repeat" schema="" ctx=Call
+FUNCTION: name="repeat" function="repeat" schema="" ctx=Call
+STMT: InsertStmt
+STMT: SelectStmt
+== 056
+create index on gist_ios_tupdesc using gist (a inet_ops, r)
+--
+TABLE: name="gist_ios_tupdesc" schema="" table="gist_ios_tupdesc" ctx=DDL
+STMT: IndexStmt
+== 057
+vacuum analyze gist_ios_tupdesc
+--
+TABLE: name="gist_ios_tupdesc" schema="" table="gist_ios_tupdesc" ctx=DDL
+STMT: VacuumStmt
+== 058
+explain (costs off)
+select lower(r) = repeat('7', 200)::numeric as lower_ok,
+       upper(r) = repeat('8', 200)::numeric as upper_ok
+  from gist_ios_tupdesc where r && numrange(null, null)
+--
+TABLE: name="gist_ios_tupdesc" schema="" table="gist_ios_tupdesc" ctx=Select
+FUNCTION: name="numrange" function="numrange" schema="" ctx=Call
+FUNCTION: name="lower" function="lower" schema="" ctx=Call
+FUNCTION: name="repeat" function="repeat" schema="" ctx=Call
+FUNCTION: name="upper" function="upper" schema="" ctx=Call
+FUNCTION: name="repeat" function="repeat" schema="" ctx=Call
+FUNCTION: name="numrange" function="numrange" schema="" ctx=Call
+FILTER: schema="" table="" column="r"
+STMT: ExplainStmt
+STMT: SelectStmt
+== 059
+select lower(r) = repeat('7', 200)::numeric as lower_ok,
+       upper(r) = repeat('8', 200)::numeric as upper_ok
+  from gist_ios_tupdesc where r && numrange(null, null)
+--
+TABLE: name="gist_ios_tupdesc" schema="" table="gist_ios_tupdesc" ctx=Select
+FUNCTION: name="numrange" function="numrange" schema="" ctx=Call
+FUNCTION: name="lower" function="lower" schema="" ctx=Call
+FUNCTION: name="repeat" function="repeat" schema="" ctx=Call
+FUNCTION: name="upper" function="upper" schema="" ctx=Call
+FUNCTION: name="repeat" function="repeat" schema="" ctx=Call
+FUNCTION: name="numrange" function="numrange" schema="" ctx=Call
+FILTER: schema="" table="" column="r"
+STMT: SelectStmt
+== 060
+drop table gist_ios_tupdesc
+--
+TABLE: name="gist_ios_tupdesc" schema="" table="gist_ios_tupdesc" ctx=DDL
+STMT: DropStmt
+== 061
 -- Force an index build using buffering.
 create index gist_tbl_box_index_forcing_buffering on gist_tbl using gist (p)
   with (buffering=on, fillfactor=50)
 --
 TABLE: name="gist_tbl" schema="" table="gist_tbl" ctx=DDL
 STMT: IndexStmt
-== 055
+== 062
 -- Clean up
 reset enable_seqscan
 --
 STMT: VariableSetStmt
-== 056
+== 063
 reset enable_bitmapscan
 --
 STMT: VariableSetStmt
-== 057
+== 064
 reset enable_indexonlyscan
 --
 STMT: VariableSetStmt
-== 058
+== 065
 drop table gist_tbl
 --
 TABLE: name="gist_tbl" schema="" table="gist_tbl" ctx=DDL
 STMT: DropStmt
-== 059
+== 066
 -- test an unlogged table, mostly to get coverage of gistbuildempty
 create unlogged table gist_tbl (b box)
 --
 TABLE: name="gist_tbl" schema="" table="gist_tbl" ctx=DDL
 STMT: CreateStmt
-== 060
+== 067
 create index gist_tbl_box_index on gist_tbl using gist (b)
 --
 TABLE: name="gist_tbl" schema="" table="gist_tbl" ctx=DDL
 STMT: IndexStmt
-== 061
+== 068
 insert into gist_tbl
   select box(point(0.05*i, 0.05*i)) from generate_series(0,10) as i
 --
@@ -577,7 +649,7 @@ FUNCTION: name="point" function="point" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
-== 062
+== 069
 drop table gist_tbl
 --
 TABLE: name="gist_tbl" schema="" table="gist_tbl" ctx=DDL

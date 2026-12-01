@@ -1,10 +1,12 @@
 // Package lexer is a hand-written port of PostgreSQL's scanner as patched
-// and pinned by libpg_query 18.0.0 (internal/reference/scan.l), plus the
+// and pinned by libpg_query 18.1.0 (internal/reference/scan.l), plus the
 // base_yylex token-merge filter from internal/reference/parser.c.
 //
 // The scanner is byte-oriented and eager-capable but pull-based: each call
-// to Next returns exactly what one core_yylex call would return, including
-// the SQL_COMMENT / C_COMMENT tokens libpg_query's patches add. Token kinds
+// to Next returns exactly what one core_yylex call would return. As in
+// libpg_query 18.1.0, SQL_COMMENT / C_COMMENT tokens are skipped like
+// whitespace unless the lexer was built with NewReturningComments (the
+// pg_query_scan path). Token kinds
 // are the protobuf Token enum values, which are defined to equal the bison
 // token numbers of the pinned grammar.
 package lexer
@@ -55,6 +57,13 @@ type Scanner struct {
 	// otherwise have to lex the input a second time.
 	keepComments bool
 	comments     []Token
+
+	// returnComments is scan.l's yyextra->return_comments (libpg_query
+	// patch 04 as of 18.1.0): only pg_query_scan sets it. Otherwise
+	// comments are whitespace, exactly as in upstream PostgreSQL, so they
+	// can sit between any two tokens the grammar or base_yylex relates
+	// (NOT /* c */ IN, U&'x' -- c UESCAPE, ...).
+	returnComments bool
 }
 
 // New returns a Scanner over input. Like the C scanner (which receives a
@@ -69,8 +78,17 @@ func New(input string) *Scanner {
 	return &Scanner{input: input}
 }
 
-// NewKeepingComments returns a Scanner that also records the comment tokens
-// it produces, for Comments to hand back after the scan.
+// NewReturningComments returns a Scanner that returns SQL_COMMENT and
+// C_COMMENT tokens instead of skipping them as whitespace — pg_query_scan's
+// return_comments = true.
+func NewReturningComments(input string) *Scanner {
+	s := New(input)
+	s.returnComments = true
+	return s
+}
+
+// NewKeepingComments returns a Scanner that also records the comments it
+// skips, for Comments to hand back after the scan.
 func NewKeepingComments(input string) *Scanner {
 	s := New(input)
 	s.keepComments = true
@@ -164,11 +182,9 @@ func (s *Scanner) peek(off int) byte {
 func (s *Scanner) token(kind ast.Token, start int) (Token, *Error) {
 	tok := Token{Kind: kind, Start: int32(start), End: int32(s.pos)}
 	if s.keepComments && (kind == ast.Token_SQL_COMMENT || kind == ast.Token_C_COMMENT) {
-		// Recorded where the token is minted, not where Filter drops it.
-		// A successful parse does route every comment through that drop
-		// site, but not every path there goes through Filter.Next — the
-		// UIDENT/UESCAPE resolution pulls tokens off to the side — and this
-		// site cannot be bypassed at all.
+		// Recorded where the comment is scanned, whether or not it is
+		// returned: every path through the scanner (including the
+		// UIDENT/UESCAPE lookahead Filter pulls off to the side) gets here.
 		s.comments = append(s.comments, tok)
 	}
 	return tok, nil
@@ -177,6 +193,18 @@ func (s *Scanner) token(kind ast.Token, start int) (Token, *Error) {
 // Next returns the next token, exactly as core_yylex would. At end of input
 // it returns a token with Kind 0 (and no error), matching yyterminate.
 func (s *Scanner) Next() (Token, *Error) {
+	for {
+		tok, err := s.next()
+		if err != nil || s.returnComments ||
+			(tok.Kind != ast.Token_SQL_COMMENT && tok.Kind != ast.Token_C_COMMENT) {
+			return tok, err
+		}
+		// scan.l: {comment} / <xc>{xcstop} — ignored unless
+		// return_comments (libpg_query patch 04).
+	}
+}
+
+func (s *Scanner) next() (Token, *Error) {
 	in := s.input
 	n := len(in)
 

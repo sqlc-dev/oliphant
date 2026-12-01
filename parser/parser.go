@@ -27,9 +27,9 @@ import (
 	"github.com/sqlc-dev/oliphant/internal/xxh3"
 )
 
-// pgVersionNum is the pinned PG_VERSION_NUM (PostgreSQL 18.4, libpg_query
-// 18.0.0), reported in ScanResult.Version and ParseResult.Version.
-const pgVersionNum = 180004
+// pgVersionNum is the pinned PG_VERSION_NUM (PostgreSQL 18.6, libpg_query
+// 18.1.0), reported in ScanResult.Version and ParseResult.Version.
+const pgVersionNum = 180006
 
 // scanErr converts a lexer error into the public Error, mirroring
 // pg_query_scan.c's PG_CATCH block (Lineno is a C source line number
@@ -76,7 +76,7 @@ func ParseToJSON(input string) (result string, err error) {
 // pg_query_scan.c does: raw core_yylex tokens (comments included, no
 // base_yylex filtering), start/end byte offsets, and the keyword kind.
 func ScanToProtobuf(input string) (result []byte, err error) {
-	s := lexer.New(input)
+	s := lexer.NewReturningComments(input)
 	scan := &ast.ScanResult{Version: pgVersionNum}
 	for {
 		tok, lerr := s.Next()

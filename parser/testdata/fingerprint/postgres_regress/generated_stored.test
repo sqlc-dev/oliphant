@@ -598,6 +598,1450 @@ COPY gtest1 (a, b) FROM stdin
 --
 90e2bce253c1a0a7
 == 131
+COPY gtest1 FROM stdin WHERE b <> 10
+--
+0bde41c320526bef
+== 132
+COPY gtest1 FROM stdin WHERE gtest1 IS NULL
+--
+d7fd1e5c4cc8b7cf
+== 133
+SELECT * FROM gtest1 ORDER BY a
+--
+0e461fa252e46813
+== 134
+TRUNCATE gtest3
+--
+257a9026ae40b19e
+== 135
+INSERT INTO gtest3 (a) VALUES (1), (2)
+--
+50212ff2da222f67
+== 136
+COPY gtest3 TO stdout
+--
+adfd4c8efee7682b
+== 137
+COPY gtest3 (a, b) TO stdout
+--
+ca1ca6c8d33052f9
+== 138
+COPY gtest3 FROM stdin
+--
+a03ab52e06ec334e
+== 139
 COPY gtest3 (a, b) FROM stdin
 --
 6d991f520ef86c46
+== 140
+SELECT * FROM gtest3 ORDER BY a
+--
+47040e97f53efd54
+== 141
+-- null values
+CREATE TABLE gtest2 (a int PRIMARY KEY, b int GENERATED ALWAYS AS (NULL) STORED)
+--
+7c3f13e140f0d2fe
+== 142
+INSERT INTO gtest2 VALUES (1)
+--
+b5bf3d08df4f3040
+== 143
+SELECT * FROM gtest2
+--
+00ece8cb576f8a25
+== 144
+-- simple column reference for varlena types
+CREATE TABLE gtest_varlena (a varchar, b varchar GENERATED ALWAYS AS (a) STORED)
+--
+9ffdc744fd3c0bcc
+== 145
+INSERT INTO gtest_varlena (a) VALUES('01234567890123456789')
+--
+598bc25e3150bb66
+== 146
+INSERT INTO gtest_varlena (a) VALUES(NULL)
+--
+598bc25e3150bb66
+== 147
+SELECT * FROM gtest_varlena ORDER BY a
+--
+5b66b1c3ea4b1dbd
+== 148
+DROP TABLE gtest_varlena
+--
+dce213e3ec496ec1
+== 149
+-- composite types
+CREATE TYPE double_int as (a int, b int)
+--
+9f230b27d16704e9
+== 150
+CREATE TABLE gtest4 (
+    a int,
+    b double_int GENERATED ALWAYS AS ((a * 2, a * 3)) STORED
+)
+--
+d5481db9dadfcf0f
+== 151
+INSERT INTO gtest4 VALUES (1), (6)
+--
+4dfede08d267114f
+== 152
+SELECT * FROM gtest4
+--
+08f95b4f4392c720
+== 153
+DROP TABLE gtest4
+--
+c924b2b80cb9b322
+== 154
+DROP TYPE double_int
+--
+0a2f1699450d952b
+== 155
+-- using tableoid is allowed
+CREATE TABLE gtest_tableoid (
+  a int PRIMARY KEY,
+  b bool GENERATED ALWAYS AS (tableoid = 'gtest_tableoid'::regclass) STORED
+)
+--
+0ff67b872f6cab64
+== 156
+INSERT INTO gtest_tableoid VALUES (1), (2)
+--
+b13b2ba12afb611a
+== 157
+ALTER TABLE gtest_tableoid ADD COLUMN
+  c regclass GENERATED ALWAYS AS (tableoid) STORED
+--
+77a63db0e1668d1e
+== 158
+SELECT * FROM gtest_tableoid
+--
+4b2a545a1ed9f62d
+== 159
+-- drop column behavior
+CREATE TABLE gtest10 (a int PRIMARY KEY, b int, c int GENERATED ALWAYS AS (b * 2) STORED)
+--
+e0db7d1d78f1feff
+== 160
+ALTER TABLE gtest10 DROP COLUMN b
+--
+bb4020c8893b143c
+== 161
+-- fails
+ALTER TABLE gtest10 DROP COLUMN b CASCADE
+--
+011cf2b0481ae163
+== 162
+-- drops c too
+
+
+CREATE TABLE gtest10a (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED)
+--
+0ea73f355f5bdc78
+== 163
+ALTER TABLE gtest10a DROP COLUMN b
+--
+a26574444e601c35
+== 164
+INSERT INTO gtest10a (a) VALUES (1)
+--
+1eb6a8f492eec5c7
+== 165
+-- privileges
+CREATE USER regress_user11
+--
+8d9f10c6e24b8680
+== 166
+CREATE TABLE gtest11 (a int PRIMARY KEY, b int, c int GENERATED ALWAYS AS (b * 2) STORED)
+--
+e0db7d1d78f1feff
+== 167
+INSERT INTO gtest11 VALUES (1, 10), (2, 20)
+--
+3d8f799c22f63306
+== 168
+GRANT SELECT (a, c) ON gtest11 TO regress_user11
+--
+03e1d301de8fb081
+== 169
+CREATE FUNCTION gf1(a int) RETURNS int AS $$ SELECT a * 3 $$ IMMUTABLE LANGUAGE SQL
+--
+e18d777ed4e77c8c
+== 170
+REVOKE ALL ON FUNCTION gf1(int) FROM PUBLIC
+--
+5ac5a3bfadcab960
+== 171
+CREATE TABLE gtest12 (a int PRIMARY KEY, b int, c int GENERATED ALWAYS AS (gf1(b)) STORED)
+--
+d96d896e50542819
+== 172
+INSERT INTO gtest12 VALUES (1, 10), (2, 20)
+--
+3d8f799c22f63306
+== 173
+GRANT SELECT (a, c), INSERT ON gtest12 TO regress_user11
+--
+a20ad974c95ff933
+== 174
+SET ROLE regress_user11
+--
+56facc463e2de425
+== 175
+SELECT a, b FROM gtest11
+--
+239cc97954903168
+== 176
+-- not allowed
+SELECT a, c FROM gtest11
+--
+cb5dc9c0b8b83052
+== 177
+-- allowed
+SELECT gf1(10)
+--
+c9ba4fef4ca5872b
+== 178
+-- not allowed
+INSERT INTO gtest12 VALUES (3, 30), (4, 40)
+--
+3d8f799c22f63306
+== 179
+-- currently not allowed because of function permissions, should arguably be allowed
+SELECT a, c FROM gtest12
+--
+cb5dc9c0b8b83052
+== 180
+-- allowed (does not actually invoke the function)
+RESET ROLE
+--
+01c32d8f5bb0e22a
+== 181
+DROP FUNCTION gf1(int)
+--
+f6e20b8b8ff8e019
+== 182
+-- fail
+DROP TABLE gtest11, gtest12
+--
+6ad0caddd755c8da
+== 183
+DROP FUNCTION gf1(int)
+--
+f6e20b8b8ff8e019
+== 184
+DROP USER regress_user11
+--
+f538c9be30bdfedc
+== 185
+-- check constraints
+CREATE TABLE gtest20 (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED CHECK (b < 50))
+--
+8b168bc97313e4b2
+== 186
+INSERT INTO gtest20 (a) VALUES (10)
+--
+dbf5ec438a2c7763
+== 187
+-- ok
+INSERT INTO gtest20 (a) VALUES (30)
+--
+dbf5ec438a2c7763
+== 188
+-- violates constraint
+
+ALTER TABLE gtest20 ALTER COLUMN b SET EXPRESSION AS (a * 100)
+--
+327a485000d9c417
+== 189
+-- violates constraint
+ALTER TABLE gtest20 ALTER COLUMN b SET EXPRESSION AS (a * 3)
+--
+327a485000d9c417
+== 190
+-- ok
+
+CREATE TABLE gtest20a (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED)
+--
+0ea73f355f5bdc78
+== 191
+INSERT INTO gtest20a (a) VALUES (10)
+--
+1eb6a8f492eec5c7
+== 192
+INSERT INTO gtest20a (a) VALUES (30)
+--
+1eb6a8f492eec5c7
+== 193
+ALTER TABLE gtest20a ADD CHECK (b < 50)
+--
+9c4fdbaa29b7ebdd
+== 194
+-- fails on existing row
+-- table rewrite cases
+ALTER TABLE gtest20a ADD COLUMN c float8 DEFAULT random() CHECK (b < 50)
+--
+9e999e425a04245e
+== 195
+-- fails on existing row
+ALTER TABLE gtest20a ADD COLUMN c float8 DEFAULT random() CHECK (b < 61)
+--
+9e999e425a04245e
+== 196
+-- ok
+
+CREATE TABLE gtest20b (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED)
+--
+b8777c1a9de3e8f5
+== 197
+INSERT INTO gtest20b (a) VALUES (10)
+--
+7bf8fae692a2b381
+== 198
+INSERT INTO gtest20b (a) VALUES (30)
+--
+7bf8fae692a2b381
+== 199
+ALTER TABLE gtest20b ADD CONSTRAINT chk CHECK (b < 50) NOT VALID
+--
+4fbb9f60e28283a2
+== 200
+ALTER TABLE gtest20b VALIDATE CONSTRAINT chk
+--
+aa4bc8a55bd7fe20
+== 201
+-- fails on existing row
+
+-- check with whole-row reference
+CREATE TABLE gtest20c (a int, b int GENERATED ALWAYS AS (a * 2) STORED)
+--
+6c54efd6970dc775
+== 202
+ALTER TABLE gtest20c ADD CONSTRAINT whole_row_check CHECK (gtest20c IS NOT NULL)
+--
+e597297bbf206910
+== 203
+INSERT INTO gtest20c VALUES (1)
+--
+f542575cdb6fe98e
+== 204
+-- ok
+INSERT INTO gtest20c VALUES (NULL)
+--
+f542575cdb6fe98e
+== 205
+-- fails
+
+-- not-null constraints
+CREATE TABLE gtest21a (a int PRIMARY KEY, b int GENERATED ALWAYS AS (nullif(a, 0)) STORED NOT NULL)
+--
+66eb60f354dcb905
+== 206
+INSERT INTO gtest21a (a) VALUES (1)
+--
+1eb6a8f492eec5c7
+== 207
+-- ok
+INSERT INTO gtest21a (a) VALUES (0)
+--
+1eb6a8f492eec5c7
+== 208
+-- violates constraint
+
+CREATE TABLE gtest21b (a int PRIMARY KEY, b int GENERATED ALWAYS AS (nullif(a, 0)) STORED)
+--
+5821e847b906e169
+== 209
+ALTER TABLE gtest21b ALTER COLUMN b SET NOT NULL
+--
+32d4c9a0b68018d4
+== 210
+INSERT INTO gtest21b (a) VALUES (1)
+--
+7bf8fae692a2b381
+== 211
+-- ok
+INSERT INTO gtest21b (a) VALUES (0)
+--
+7bf8fae692a2b381
+== 212
+-- violates constraint
+ALTER TABLE gtest21b ALTER COLUMN b DROP NOT NULL
+--
+4f826a5a2a177d40
+== 213
+INSERT INTO gtest21b (a) VALUES (0)
+--
+7bf8fae692a2b381
+== 214
+-- ok now
+
+-- index constraints
+CREATE TABLE gtest22a (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a / 2) STORED UNIQUE)
+--
+e8810531b04d55d0
+== 215
+INSERT INTO gtest22a VALUES (2)
+--
+29878af7444441bf
+== 216
+INSERT INTO gtest22a VALUES (3)
+--
+29878af7444441bf
+== 217
+INSERT INTO gtest22a VALUES (4)
+--
+29878af7444441bf
+== 218
+CREATE TABLE gtest22b (a int, b int GENERATED ALWAYS AS (a / 2) STORED, PRIMARY KEY (a, b))
+--
+5b0eedd53048db14
+== 219
+INSERT INTO gtest22b VALUES (2)
+--
+69de3da2c5c319bd
+== 220
+INSERT INTO gtest22b VALUES (2)
+--
+69de3da2c5c319bd
+== 221
+-- indexes
+CREATE TABLE gtest22c (a int, b int GENERATED ALWAYS AS (a * 2) STORED)
+--
+6c54efd6970dc775
+== 222
+CREATE INDEX gtest22c_b_idx ON gtest22c (b)
+--
+2043e6e3f256cfe5
+== 223
+CREATE INDEX gtest22c_expr_idx ON gtest22c ((b * 3))
+--
+cb1bd95382b6ee45
+== 224
+CREATE INDEX gtest22c_pred_idx ON gtest22c (a) WHERE b > 0
+--
+80addef8861b3856
+== 225
+INSERT INTO gtest22c VALUES (1), (2), (3)
+--
+f542575cdb6fe98e
+== 226
+SET enable_seqscan TO off
+--
+b6355b32597ef7db
+== 227
+SET enable_bitmapscan TO off
+--
+aa90c60f48f4fef4
+== 228
+EXPLAIN (COSTS OFF) SELECT * FROM gtest22c WHERE b = 4
+--
+22d0264de0112741
+== 229
+SELECT * FROM gtest22c WHERE b = 4
+--
+ff272eed46ba5ca4
+== 230
+EXPLAIN (COSTS OFF) SELECT * FROM gtest22c WHERE b * 3 = 6
+--
+4d113a2954f8c90f
+== 231
+SELECT * FROM gtest22c WHERE b * 3 = 6
+--
+1e7dd9e8d455dcde
+== 232
+EXPLAIN (COSTS OFF) SELECT * FROM gtest22c WHERE a = 1 AND b > 0
+--
+38b4a98ffe0d6a61
+== 233
+SELECT * FROM gtest22c WHERE a = 1 AND b > 0
+--
+d615328e851a878f
+== 234
+ALTER TABLE gtest22c ALTER COLUMN b SET EXPRESSION AS (a * 4)
+--
+a3a2545b893615fc
+== 235
+ANALYZE gtest22c
+--
+8109e253bea3978e
+== 236
+EXPLAIN (COSTS OFF) SELECT * FROM gtest22c WHERE b = 8
+--
+22d0264de0112741
+== 237
+SELECT * FROM gtest22c WHERE b = 8
+--
+ff272eed46ba5ca4
+== 238
+EXPLAIN (COSTS OFF) SELECT * FROM gtest22c WHERE b * 3 = 12
+--
+4d113a2954f8c90f
+== 239
+SELECT * FROM gtest22c WHERE b * 3 = 12
+--
+1e7dd9e8d455dcde
+== 240
+EXPLAIN (COSTS OFF) SELECT * FROM gtest22c WHERE a = 1 AND b > 0
+--
+38b4a98ffe0d6a61
+== 241
+SELECT * FROM gtest22c WHERE a = 1 AND b > 0
+--
+d615328e851a878f
+== 242
+RESET enable_seqscan
+--
+4dec036bbc151e13
+== 243
+RESET enable_bitmapscan
+--
+e4cb3f6b223046e8
+== 244
+-- foreign keys
+CREATE TABLE gtest23a (x int PRIMARY KEY, y int)
+--
+ff342b0eb663eff1
+== 245
+INSERT INTO gtest23a VALUES (1, 11), (2, 22), (3, 33)
+--
+29878af7444441bf
+== 246
+CREATE TABLE gtest23x (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED REFERENCES gtest23a (x) ON UPDATE CASCADE)
+--
+3adfced76bdfc5c5
+== 247
+-- error
+CREATE TABLE gtest23x (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED REFERENCES gtest23a (x) ON DELETE SET NULL)
+--
+2152ad4148593be9
+== 248
+-- error
+
+CREATE TABLE gtest23b (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED REFERENCES gtest23a (x))
+--
+68d2ce71913fd6d2
+== 249
+INSERT INTO gtest23b VALUES (1)
+--
+69de3da2c5c319bd
+== 250
+-- ok
+INSERT INTO gtest23b VALUES (5)
+--
+69de3da2c5c319bd
+== 251
+-- error
+ALTER TABLE gtest23b ALTER COLUMN b SET EXPRESSION AS (a * 5)
+--
+88962a8e0e61678a
+== 252
+-- error
+ALTER TABLE gtest23b ALTER COLUMN b SET EXPRESSION AS (a * 1)
+--
+88962a8e0e61678a
+== 253
+-- ok
+
+DROP TABLE gtest23b
+--
+b76177b3d812758c
+== 254
+DROP TABLE gtest23a
+--
+6a94a38664585e3e
+== 255
+CREATE TABLE gtest23p (x int, y int GENERATED ALWAYS AS (x * 2) STORED, PRIMARY KEY (y))
+--
+ac40e50cb079c6ce
+== 256
+INSERT INTO gtest23p VALUES (1), (2), (3)
+--
+c63e94e8eda4d69a
+== 257
+CREATE TABLE gtest23q (a int PRIMARY KEY, b int REFERENCES gtest23p (y))
+--
+6ef622f788caa33c
+== 258
+INSERT INTO gtest23q VALUES (1, 2)
+--
+a20edf3cf13c4b15
+== 259
+-- ok
+INSERT INTO gtest23q VALUES (2, 5)
+--
+a20edf3cf13c4b15
+== 260
+-- error
+
+-- domains
+CREATE DOMAIN gtestdomain1 AS int CHECK (VALUE < 10)
+--
+4baa03220c15eacc
+== 261
+CREATE TABLE gtest24 (a int PRIMARY KEY, b gtestdomain1 GENERATED ALWAYS AS (a * 2) STORED)
+--
+216569ba752983e8
+== 262
+INSERT INTO gtest24 (a) VALUES (4)
+--
+dbf5ec438a2c7763
+== 263
+-- ok
+INSERT INTO gtest24 (a) VALUES (6)
+--
+dbf5ec438a2c7763
+== 264
+-- error
+CREATE TYPE gtestdomain1range AS range (subtype = gtestdomain1)
+--
+415c4a11e2f3e90e
+== 265
+CREATE TABLE gtest24r (a int PRIMARY KEY, b gtestdomain1range GENERATED ALWAYS AS (gtestdomain1range(a, a + 5)) STORED)
+--
+2eb8d93de8f881f3
+== 266
+INSERT INTO gtest24r (a) VALUES (4)
+--
+cc8bf665635ae46d
+== 267
+-- ok
+INSERT INTO gtest24r (a) VALUES (6)
+--
+cc8bf665635ae46d
+== 268
+-- error
+
+CREATE DOMAIN gtestdomainnn AS int CHECK (VALUE IS NOT NULL)
+--
+df8bdb7b455e25e3
+== 269
+CREATE TABLE gtest24nn (a int, b gtestdomainnn GENERATED ALWAYS AS (a * 2) STORED)
+--
+6b811b6b1c94158a
+== 270
+INSERT INTO gtest24nn (a) VALUES (4)
+--
+1ef374153da3ed17
+== 271
+-- ok
+INSERT INTO gtest24nn (a) VALUES (NULL)
+--
+1ef374153da3ed17
+== 272
+-- error
+
+-- typed tables (currently not supported)
+CREATE TYPE gtest_type AS (f1 integer, f2 text, f3 bigint)
+--
+0cab44d45c225b6b
+== 273
+CREATE TABLE gtest28 OF gtest_type (f1 WITH OPTIONS GENERATED ALWAYS AS (f2 *2) STORED)
+--
+33a490c45adb3797
+== 274
+DROP TYPE gtest_type CASCADE
+--
+8debb6099ae2475d
+== 275
+-- partitioning cases
+CREATE TABLE gtest_parent (f1 date NOT NULL, f2 bigint, f3 bigint) PARTITION BY RANGE (f1)
+--
+0b1d36e859ee08d6
+== 276
+CREATE TABLE gtest_child PARTITION OF gtest_parent (
+    f3 WITH OPTIONS GENERATED ALWAYS AS (f2 * 2) STORED
+) FOR VALUES FROM ('2016-07-01') TO ('2016-08-01')
+--
+ab3d193d370c2975
+== 277
+-- error
+CREATE TABLE gtest_child (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWAYS AS (f2 * 2) STORED)
+--
+23bccdb1ed8d6cd4
+== 278
+ALTER TABLE gtest_parent ATTACH PARTITION gtest_child FOR VALUES FROM ('2016-07-01') TO ('2016-08-01')
+--
+0310d3f0415611aa
+== 279
+-- error
+DROP TABLE gtest_parent, gtest_child
+--
+2955410d1c832297
+== 280
+CREATE TABLE gtest_parent (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWAYS AS (f2 * 2) STORED) PARTITION BY RANGE (f1)
+--
+a28a024ccfeca2a5
+== 281
+CREATE TABLE gtest_child PARTITION OF gtest_parent
+  FOR VALUES FROM ('2016-07-01') TO ('2016-08-01')
+--
+7fec657784ee7ee2
+== 282
+-- inherits gen expr
+CREATE TABLE gtest_child2 PARTITION OF gtest_parent (
+    f3 WITH OPTIONS GENERATED ALWAYS AS (f2 * 22) STORED  -- overrides gen expr
+) FOR VALUES FROM ('2016-08-01') TO ('2016-09-01')
+--
+28352f272e9ff79d
+== 283
+CREATE TABLE gtest_child3 PARTITION OF gtest_parent (
+    f3 DEFAULT 42  -- error
+) FOR VALUES FROM ('2016-09-01') TO ('2016-10-01')
+--
+872792a5fbb6cbd0
+== 284
+CREATE TABLE gtest_child3 PARTITION OF gtest_parent (
+    f3 WITH OPTIONS GENERATED ALWAYS AS IDENTITY  -- error
+) FOR VALUES FROM ('2016-09-01') TO ('2016-10-01')
+--
+433224f88faf1441
+== 285
+CREATE TABLE gtest_child3 PARTITION OF gtest_parent (
+    f3 GENERATED ALWAYS AS (f2 * 2) VIRTUAL  -- error
+) FOR VALUES FROM ('2016-09-01') TO ('2016-10-01')
+--
+b620a723b94c2c21
+== 286
+CREATE TABLE gtest_child3 (f1 date NOT NULL, f2 bigint, f3 bigint)
+--
+952cf544efae2347
+== 287
+ALTER TABLE gtest_parent ATTACH PARTITION gtest_child3 FOR VALUES FROM ('2016-09-01') TO ('2016-10-01')
+--
+fdcf4e3121ffd41b
+== 288
+-- error
+DROP TABLE gtest_child3
+--
+962c16750e2bfb6f
+== 289
+CREATE TABLE gtest_child3 (f1 date NOT NULL, f2 bigint, f3 bigint DEFAULT 42)
+--
+3921078f252643d3
+== 290
+ALTER TABLE gtest_parent ATTACH PARTITION gtest_child3 FOR VALUES FROM ('2016-09-01') TO ('2016-10-01')
+--
+fdcf4e3121ffd41b
+== 291
+-- error
+DROP TABLE gtest_child3
+--
+962c16750e2bfb6f
+== 292
+CREATE TABLE gtest_child3 (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWAYS AS IDENTITY)
+--
+af4482f96c827685
+== 293
+ALTER TABLE gtest_parent ATTACH PARTITION gtest_child3 FOR VALUES FROM ('2016-09-01') TO ('2016-10-01')
+--
+fdcf4e3121ffd41b
+== 294
+-- error
+DROP TABLE gtest_child3
+--
+962c16750e2bfb6f
+== 295
+CREATE TABLE gtest_child3 (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWAYS AS (f2 * 33) VIRTUAL)
+--
+940cf27dc41d2c90
+== 296
+ALTER TABLE gtest_parent ATTACH PARTITION gtest_child3 FOR VALUES FROM ('2016-09-01') TO ('2016-10-01')
+--
+fdcf4e3121ffd41b
+== 297
+-- error
+DROP TABLE gtest_child3
+--
+962c16750e2bfb6f
+== 298
+CREATE TABLE gtest_child3 (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWAYS AS (f2 * 33) STORED)
+--
+3aac92c312fbe08c
+== 299
+ALTER TABLE gtest_parent ATTACH PARTITION gtest_child3 FOR VALUES FROM ('2016-09-01') TO ('2016-10-01')
+--
+fdcf4e3121ffd41b
+== 300
+INSERT INTO gtest_parent (f1, f2) VALUES ('2016-07-15', 1)
+--
+7b006fc9478f1a21
+== 301
+INSERT INTO gtest_parent (f1, f2) VALUES ('2016-07-15', 2)
+--
+7b006fc9478f1a21
+== 302
+INSERT INTO gtest_parent (f1, f2) VALUES ('2016-08-15', 3)
+--
+7b006fc9478f1a21
+== 303
+SELECT tableoid::regclass, * FROM gtest_parent ORDER BY 1, 2, 3
+--
+58e35b91c68421dd
+== 304
+SELECT tableoid::regclass, * FROM gtest_child ORDER BY 1, 2, 3
+--
+b56c5c9b28a5f4af
+== 305
+SELECT tableoid::regclass, * FROM gtest_child2 ORDER BY 1, 2, 3
+--
+8a7ab8b73423badd
+== 306
+SELECT tableoid::regclass, * FROM gtest_child3 ORDER BY 1, 2, 3
+--
+c6e814fceee14347
+== 307
+UPDATE gtest_parent SET f1 = f1 + 60 WHERE f2 = 1
+--
+44542aac08a75f7e
+== 308
+SELECT tableoid::regclass, * FROM gtest_parent ORDER BY 1, 2, 3
+--
+58e35b91c68421dd
+== 309
+-- alter only parent's and one child's generation expression
+ALTER TABLE ONLY gtest_parent ALTER COLUMN f3 SET EXPRESSION AS (f2 * 4)
+--
+244b8c6e89342472
+== 310
+ALTER TABLE gtest_child ALTER COLUMN f3 SET EXPRESSION AS (f2 * 10)
+--
+775df8ba037f05b9
+== 311
+SELECT tableoid::regclass, * FROM gtest_parent ORDER BY 1, 2, 3
+--
+58e35b91c68421dd
+== 312
+-- alter generation expression of parent and all its children altogether
+ALTER TABLE gtest_parent ALTER COLUMN f3 SET EXPRESSION AS (f2 * 2)
+--
+7abe12c6442511e7
+== 313
+SELECT tableoid::regclass, * FROM gtest_parent ORDER BY 1, 2, 3
+--
+58e35b91c68421dd
+== 314
+-- we leave these tables around for purposes of testing dump/reload/upgrade
+
+-- generated columns in partition key (not allowed)
+CREATE TABLE gtest_part_key (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWAYS AS (f2 * 2) STORED) PARTITION BY RANGE (f3)
+--
+8acd0d36edbc82f5
+== 315
+CREATE TABLE gtest_part_key (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWAYS AS (f2 * 2) STORED) PARTITION BY RANGE ((f3))
+--
+fca563b872aa079a
+== 316
+CREATE TABLE gtest_part_key (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWAYS AS (f2 * 2) STORED) PARTITION BY RANGE ((f3 * 3))
+--
+74ace444db8e031f
+== 317
+CREATE TABLE gtest_part_key (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWAYS AS (f2 * 2) STORED) PARTITION BY RANGE ((gtest_part_key))
+--
+e92b94f1376d0fde
+== 318
+CREATE TABLE gtest_part_key (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWAYS AS (f2 * 2) STORED) PARTITION BY RANGE ((gtest_part_key is not null))
+--
+17aa84422cf0ac5e
+== 319
+-- ALTER TABLE ... ADD COLUMN
+CREATE TABLE gtest25 (a int PRIMARY KEY)
+--
+0f6e2f248934f799
+== 320
+INSERT INTO gtest25 VALUES (3), (4)
+--
+3d8f799c22f63306
+== 321
+ALTER TABLE gtest25 ADD COLUMN b int GENERATED ALWAYS AS (a * 2) STORED, ALTER COLUMN b SET EXPRESSION AS (a * 3)
+--
+e58bccf19902f750
+== 322
+SELECT * FROM gtest25 ORDER BY a
+--
+0199e05dead596af
+== 323
+ALTER TABLE gtest25 ADD COLUMN x int GENERATED ALWAYS AS (b * 4) STORED
+--
+0944f2208e455e6e
+== 324
+-- error
+ALTER TABLE gtest25 ADD COLUMN x int GENERATED ALWAYS AS (z * 4) STORED
+--
+33f9c7cf268d5d33
+== 325
+-- error
+ALTER TABLE gtest25 ADD COLUMN c int DEFAULT 42,
+  ADD COLUMN x int GENERATED ALWAYS AS (c * 4) STORED
+--
+36f5c06de722c778
+== 326
+ALTER TABLE gtest25 ADD COLUMN d int DEFAULT 101
+--
+36d41da6a99a0bf7
+== 327
+ALTER TABLE gtest25 ALTER COLUMN d SET DATA TYPE float8,
+  ADD COLUMN y float8 GENERATED ALWAYS AS (d * 4) STORED
+--
+6193083368267191
+== 328
+SELECT * FROM gtest25 ORDER BY a
+--
+0199e05dead596af
+== 329
+-- ALTER TABLE ... ALTER COLUMN
+CREATE TABLE gtest27 (
+    a int,
+    b int,
+    x int GENERATED ALWAYS AS ((a + b) * 2) STORED
+)
+--
+c5244a98bdea9e93
+== 330
+INSERT INTO gtest27 (a, b) VALUES (3, 7), (4, 11)
+--
+287e16b556cdab12
+== 331
+ALTER TABLE gtest27 ALTER COLUMN a TYPE text
+--
+28c6d0aab0008e10
+== 332
+-- error
+ALTER TABLE gtest27 ALTER COLUMN x TYPE numeric
+--
+1981fec318611035
+== 333
+SELECT * FROM gtest27
+--
+44d00a4cdaa67b11
+== 334
+ALTER TABLE gtest27 ALTER COLUMN x TYPE boolean USING x <> 0
+--
+8b757c06bf3edae4
+== 335
+-- error
+ALTER TABLE gtest27 ALTER COLUMN x DROP DEFAULT
+--
+e48a9a66452d8af1
+== 336
+-- error
+-- It's possible to alter the column types this way:
+ALTER TABLE gtest27
+  DROP COLUMN x,
+  ALTER COLUMN a TYPE bigint,
+  ALTER COLUMN b TYPE bigint,
+  ADD COLUMN x bigint GENERATED ALWAYS AS ((a + b) * 2) STORED
+--
+55d5df3774ab2c49
+== 337
+-- Ideally you could just do this, but not today (and should x change type?):
+ALTER TABLE gtest27
+  ALTER COLUMN a TYPE float8,
+  ALTER COLUMN b TYPE float8
+--
+a70728bcbbe9409b
+== 338
+-- error
+SELECT * FROM gtest27
+--
+44d00a4cdaa67b11
+== 339
+-- ALTER TABLE ... ALTER COLUMN ... DROP EXPRESSION
+CREATE TABLE gtest29 (
+    a int,
+    b int GENERATED ALWAYS AS (a * 2) STORED
+)
+--
+2b857e58aa8dc23b
+== 340
+INSERT INTO gtest29 (a) VALUES (3), (4)
+--
+dbf5ec438a2c7763
+== 341
+SELECT * FROM gtest29
+--
+44d00a4cdaa67b11
+== 342
+ALTER TABLE gtest29 ALTER COLUMN a SET EXPRESSION AS (a * 3)
+--
+d93e00f0d26a055a
+== 343
+-- error
+ALTER TABLE gtest29 ALTER COLUMN a DROP EXPRESSION
+--
+7c89c80a4f2908bc
+== 344
+-- error
+ALTER TABLE gtest29 ALTER COLUMN a DROP EXPRESSION IF EXISTS
+--
+732356ad2266f53a
+== 345
+-- notice
+
+-- Change the expression
+ALTER TABLE gtest29 ALTER COLUMN b SET EXPRESSION AS (a * 3)
+--
+327a485000d9c417
+== 346
+SELECT * FROM gtest29
+--
+44d00a4cdaa67b11
+== 347
+ALTER TABLE gtest29 ALTER COLUMN b DROP EXPRESSION
+--
+63a72f53415c36e9
+== 348
+INSERT INTO gtest29 (a) VALUES (5)
+--
+dbf5ec438a2c7763
+== 349
+INSERT INTO gtest29 (a, b) VALUES (6, 66)
+--
+287e16b556cdab12
+== 350
+SELECT * FROM gtest29
+--
+44d00a4cdaa67b11
+== 351
+-- check that dependencies between columns have also been removed
+ALTER TABLE gtest29 DROP COLUMN a
+--
+9359fc7f3c47c960
+== 352
+-- should not drop b
+
+-- with inheritance
+CREATE TABLE gtest30 (
+    a int,
+    b int GENERATED ALWAYS AS (a * 2) STORED
+)
+--
+2b857e58aa8dc23b
+== 353
+CREATE TABLE gtest30_1 () INHERITS (gtest30)
+--
+f3f17cb532b4483d
+== 354
+ALTER TABLE gtest30 ALTER COLUMN b DROP EXPRESSION
+--
+63a72f53415c36e9
+== 355
+DROP TABLE gtest30 CASCADE
+--
+28e7f0cacf51ca55
+== 356
+CREATE TABLE gtest30 (
+    a int,
+    b int GENERATED ALWAYS AS (a * 2) STORED
+)
+--
+2b857e58aa8dc23b
+== 357
+CREATE TABLE gtest30_1 () INHERITS (gtest30)
+--
+f3f17cb532b4483d
+== 358
+ALTER TABLE ONLY gtest30 ALTER COLUMN b DROP EXPRESSION
+--
+0412496b883da331
+== 359
+-- error
+ALTER TABLE gtest30_1 ALTER COLUMN b DROP EXPRESSION
+--
+cf556d28b880d5c1
+== 360
+-- error
+BEGIN
+--
+b16b431979fc3e05
+== 361
+CREATE TABLE gtest30_1_1 () INHERITS (gtest30_1)
+--
+dce2147913c19502
+== 362
+ALTER TABLE gtest30 ALTER COLUMN b DROP EXPRESSION
+--
+63a72f53415c36e9
+== 363
+ROLLBACK
+--
+a46081a556fda027
+== 364
+-- test drop expression with subpartitions
+CREATE TABLE gtest_root (a int, b int, c int GENERATED ALWAYS AS (a + b) STORED) PARTITION BY LIST (a)
+--
+d281910fa4f7d672
+== 365
+CREATE TABLE gtest_node PARTITION OF gtest_root FOR VALUES IN (1) PARTITION BY LIST (b)
+--
+0d538634f3debd09
+== 366
+CREATE TABLE gtest_leaf PARTITION OF gtest_node FOR VALUES IN (1)
+--
+0f0e751ed6a2afb6
+== 367
+ALTER TABLE gtest_node ALTER COLUMN c DROP EXPRESSION
+--
+7d3ca24105567a0c
+== 368
+-- fails
+ALTER TABLE ONLY gtest_root ALTER COLUMN c DROP EXPRESSION
+--
+bc930a718ce1d925
+== 369
+-- fails
+ALTER TABLE gtest_root ALTER COLUMN c DROP EXPRESSION
+--
+b709bd78be77205d
+== 370
+DROP TABLE gtest_root
+--
+501fc414b1ef8cf8
+== 371
+-- composite type dependencies
+CREATE TABLE gtest31_1 (a int, b text GENERATED ALWAYS AS ('hello') STORED, c text)
+--
+0f207e783de72f8d
+== 372
+CREATE TABLE gtest31_2 (x int, y gtest31_1)
+--
+f5ba663bc4fee22c
+== 373
+ALTER TABLE gtest31_1 ALTER COLUMN b TYPE varchar
+--
+0a44bb98314e9faf
+== 374
+-- fails
+
+-- bug #18970: these cases are unsupported, but make sure they fail cleanly
+ALTER TABLE gtest31_2 ADD CONSTRAINT cc CHECK ((y).b IS NOT NULL)
+--
+eb1a20de64877b30
+== 375
+ALTER TABLE gtest31_1 ALTER COLUMN b SET EXPRESSION AS ('hello1')
+--
+610e22a464b1991a
+== 376
+ALTER TABLE gtest31_2 DROP CONSTRAINT cc
+--
+23e03a153ab23c2f
+== 377
+CREATE STATISTICS gtest31_2_stat ON ((y).b is not null) FROM gtest31_2
+--
+8b86ea1523b3dd62
+== 378
+ALTER TABLE gtest31_1 ALTER COLUMN b SET EXPRESSION AS ('hello2')
+--
+610e22a464b1991a
+== 379
+DROP STATISTICS gtest31_2_stat
+--
+b6782779d0c1e05c
+== 380
+CREATE INDEX gtest31_2_y_idx ON gtest31_2(((y).b))
+--
+2509fca85d4c910f
+== 381
+ALTER TABLE gtest31_1 ALTER COLUMN b SET EXPRESSION AS ('hello3')
+--
+610e22a464b1991a
+== 382
+DROP TABLE gtest31_1, gtest31_2
+--
+876568e2ff1361c5
+== 383
+-- Check it for a partitioned table, too
+CREATE TABLE gtest31_1 (a int, b text GENERATED ALWAYS AS ('hello') STORED, c text) PARTITION BY LIST (a)
+--
+18733026b1ccc92b
+== 384
+CREATE TABLE gtest31_2 (x int, y gtest31_1)
+--
+f5ba663bc4fee22c
+== 385
+ALTER TABLE gtest31_1 ALTER COLUMN b TYPE varchar
+--
+0a44bb98314e9faf
+== 386
+-- fails
+DROP TABLE gtest31_1, gtest31_2
+--
+876568e2ff1361c5
+== 387
+-- triggers
+CREATE TABLE gtest26 (
+    a int PRIMARY KEY,
+    b int GENERATED ALWAYS AS (a * 2) STORED
+)
+--
+4e14295061ac2759
+== 388
+CREATE FUNCTION gtest_trigger_func() RETURNS trigger
+  LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF tg_op IN ('DELETE', 'UPDATE') THEN
+    RAISE INFO '%: %: old = %', TG_NAME, TG_WHEN, OLD;
+  END IF;
+  IF tg_op IN ('INSERT', 'UPDATE') THEN
+    RAISE INFO '%: %: new = %', TG_NAME, TG_WHEN, NEW;
+  END IF;
+  IF tg_op = 'DELETE' THEN
+    RETURN OLD;
+  ELSE
+    RETURN NEW;
+  END IF;
+END
+$$
+--
+cb2901f815443f32
+== 389
+CREATE TRIGGER gtest1 BEFORE DELETE OR UPDATE ON gtest26
+  FOR EACH ROW
+  WHEN (OLD.b < 0)  -- ok
+  EXECUTE PROCEDURE gtest_trigger_func()
+--
+6fa35e0f71920d01
+== 390
+CREATE TRIGGER gtest2a BEFORE INSERT OR UPDATE ON gtest26
+  FOR EACH ROW
+  WHEN (NEW.b < 0)  -- error
+  EXECUTE PROCEDURE gtest_trigger_func()
+--
+a8c745644a99a9bb
+== 391
+CREATE TRIGGER gtest2b BEFORE INSERT OR UPDATE ON gtest26
+  FOR EACH ROW
+  WHEN (NEW.* IS NOT NULL)  -- error
+  EXECUTE PROCEDURE gtest_trigger_func()
+--
+575e07eb61255058
+== 392
+CREATE TRIGGER gtest2 BEFORE INSERT ON gtest26
+  FOR EACH ROW
+  WHEN (NEW.a < 0)
+  EXECUTE PROCEDURE gtest_trigger_func()
+--
+2e1ce94353a8edab
+== 393
+CREATE TRIGGER gtest3 AFTER DELETE OR UPDATE ON gtest26
+  FOR EACH ROW
+  WHEN (OLD.b < 0)  -- ok
+  EXECUTE PROCEDURE gtest_trigger_func()
+--
+4bb01b1e532d211d
+== 394
+CREATE TRIGGER gtest4 AFTER INSERT OR UPDATE ON gtest26
+  FOR EACH ROW
+  WHEN (NEW.b < 0)  -- ok
+  EXECUTE PROCEDURE gtest_trigger_func()
+--
+4eb07a0050d150e0
+== 395
+INSERT INTO gtest26 (a) VALUES (-2), (0), (3)
+--
+dbf5ec438a2c7763
+== 396
+SELECT * FROM gtest26 ORDER BY a
+--
+0199e05dead596af
+== 397
+UPDATE gtest26 SET a = a * -2
+--
+8500b04e9c088eee
+== 398
+SELECT * FROM gtest26 ORDER BY a
+--
+0199e05dead596af
+== 399
+DELETE FROM gtest26 WHERE a = -6
+--
+22077773b8c1eded
+== 400
+SELECT * FROM gtest26 ORDER BY a
+--
+0199e05dead596af
+== 401
+DROP TRIGGER gtest1 ON gtest26
+--
+3a3763dc8bb2c503
+== 402
+DROP TRIGGER gtest2 ON gtest26
+--
+7aa3bf92f9d8965a
+== 403
+DROP TRIGGER gtest3 ON gtest26
+--
+f3ec69d6b149f0ed
+== 404
+-- Check that an UPDATE of "a" fires the trigger for UPDATE OF b, per
+-- SQL standard.
+CREATE FUNCTION gtest_trigger_func3() RETURNS trigger
+  LANGUAGE plpgsql
+AS $$
+BEGIN
+  RAISE NOTICE 'OK';
+  RETURN NEW;
+END
+$$
+--
+ccfefdd55a2efd23
+== 405
+CREATE TRIGGER gtest11 BEFORE UPDATE OF b ON gtest26
+  FOR EACH ROW
+  EXECUTE PROCEDURE gtest_trigger_func3()
+--
+55a77dc798c897eb
+== 406
+UPDATE gtest26 SET a = 1 WHERE a = 0
+--
+c9168baf8c381a43
+== 407
+DROP TRIGGER gtest11 ON gtest26
+--
+293908cc1a101986
+== 408
+TRUNCATE gtest26
+--
+f8a4a7886162ab08
+== 409
+-- check that modifications of generated columns in triggers do
+-- not get propagated
+CREATE FUNCTION gtest_trigger_func4() RETURNS trigger
+  LANGUAGE plpgsql
+AS $$
+BEGIN
+  NEW.a = 10;
+  NEW.b = 300;
+  RETURN NEW;
+END;
+$$
+--
+131410b590dca5e5
+== 410
+CREATE TRIGGER gtest12_01 BEFORE INSERT OR UPDATE ON gtest26
+  FOR EACH ROW
+  EXECUTE PROCEDURE gtest_trigger_func()
+--
+d7bf4a50e3bbad47
+== 411
+CREATE TRIGGER gtest12_02 BEFORE INSERT OR UPDATE ON gtest26
+  FOR EACH ROW
+  EXECUTE PROCEDURE gtest_trigger_func4()
+--
+f158d93d0c988bdf
+== 412
+CREATE TRIGGER gtest12_03 BEFORE INSERT OR UPDATE ON gtest26
+  FOR EACH ROW
+  EXECUTE PROCEDURE gtest_trigger_func()
+--
+361370f4d51e6ba6
+== 413
+INSERT INTO gtest26 (a) VALUES (1)
+--
+dbf5ec438a2c7763
+== 414
+SELECT * FROM gtest26 ORDER BY a
+--
+0199e05dead596af
+== 415
+UPDATE gtest26 SET a = 11 WHERE a = 10
+--
+c9168baf8c381a43
+== 416
+SELECT * FROM gtest26 ORDER BY a
+--
+0199e05dead596af
+== 417
+-- LIKE INCLUDING GENERATED and dropped column handling
+CREATE TABLE gtest28a (
+  a int,
+  b int,
+  c int,
+  x int GENERATED ALWAYS AS (b * 2) STORED
+)
+--
+79697cccbdd08a93
+== 418
+ALTER TABLE gtest28a DROP COLUMN a
+--
+92c6846c7a818c44
+== 419
+CREATE TABLE gtest28b (LIKE gtest28a INCLUDING GENERATED)
+--
+9d9fbffd1e70fb29
+== 420
+-- rule actions referring to generated columns:
+-- NEW.b in a rule action should reflect the generated column's new value
+CREATE TABLE gtest_rule (a int, b int GENERATED ALWAYS AS (a * 2) STORED)
+--
+5c5e741f0fa14d2f
+== 421
+CREATE TABLE gtest_rule_log (op text, old_b int, new_b int)
+--
+906ff25ac22687b5
+== 422
+CREATE RULE gtest_rule_upd AS ON UPDATE TO gtest_rule
+  DO ALSO INSERT INTO gtest_rule_log VALUES ('UPD', OLD.b, NEW.b)
+--
+598a385a52c269c8
+== 423
+CREATE RULE gtest_rule_ins AS ON INSERT TO gtest_rule
+  DO ALSO INSERT INTO gtest_rule_log VALUES ('INS', NULL, NEW.b)
+--
+0bbbe959cdd2be79
+== 424
+INSERT INTO gtest_rule (a) VALUES (1)
+--
+1a5c19dc693a513e
+== 425
+UPDATE gtest_rule SET a = 10
+--
+c5998f975a6cbb7c
+== 426
+UPDATE gtest_rule SET a = (SELECT max(b) FROM gtest_rule)
+--
+c47093ffc0bfcd8a
+== 427
+SELECT * FROM gtest_rule_log
+--
+26f389439829c08c
+== 428
+DROP RULE gtest_rule_upd ON gtest_rule
+--
+7f3a1a82d6b1f4c6
+== 429
+DROP RULE gtest_rule_ins ON gtest_rule
+--
+70856c5a4a6a0d29
+== 430
+DROP TABLE gtest_rule_log
+--
+5a26b1f3239e7a5b
+== 431
+-- rule quals referring to generated columns:
+-- NEW.b in the rule qual should reflect the generated column's new value
+CREATE RULE gtest_rule_qual AS ON UPDATE TO gtest_rule WHERE NEW.b > 100
+  DO INSTEAD NOTHING
+--
+2e266aa6f27559ac
+== 432
+UPDATE gtest_rule SET a = 100
+--
+c5998f975a6cbb7c
+== 433
+SELECT * FROM gtest_rule
+--
+cc270717e00eab5a
+== 434
+DROP TABLE gtest_rule
+--
+ecabac2295a2ee4e
+== 435
+-- sanity check of system catalog
+SELECT attrelid, attname, attgenerated FROM pg_attribute WHERE attgenerated NOT IN ('', 's', 'v')
+--
+86baf5dad6d0ed1b

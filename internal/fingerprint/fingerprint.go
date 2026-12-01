@@ -1,6 +1,6 @@
 // Package fingerprint computes libpg_query's version-3 query fingerprints
 // (pg_query_fingerprint.c + the generated pg_query_fingerprint_defs.c /
-// pg_query_fingerprint_conds.c at the pinned 18.0.0).
+// pg_query_fingerprint_conds.c at the pinned 18.1.0).
 //
 // Like the JSON emitter (internal/emit), the per-node walk is driven by
 // protobuf reflection rather than generated per-node code: the upstream defs
@@ -275,6 +275,9 @@ var skipNodes = map[string]bool{
 // every node type.
 var skipFields = map[[2]string]bool{
 	{"", "location"}:                       true,
+	{"", "arg_location"}:                   true,
+	{"", "conninfo_location"}:              true,
+	{"", "payload_location"}:               true,
 	{"", "list_start"}:                     true,
 	{"", "list_end"}:                       true,
 	{"", "xpr"}:                            true,
@@ -284,7 +287,6 @@ var skipFields = map[[2]string]bool{
 	{"PrepareStmt", "name"}:                true,
 	{"ExecuteStmt", "name"}:                true,
 	{"DeallocateStmt", "name"}:             true,
-	{"TransactionStmt", "options"}:         true,
 	{"TransactionStmt", "gid"}:             true,
 	{"TransactionStmt", "savepoint_name"}:  true,
 	{"CreateFunctionStmt", "options"}:      true,
@@ -293,12 +295,17 @@ var skipFields = map[[2]string]bool{
 	{"ListenStmt", "conditionname"}:        true,
 	{"UnlistenStmt", "conditionname"}:      true,
 	{"NotifyStmt", "conditionname"}:        true,
+	{"NotifyStmt", "payload"}:              true,
 	{"DeclareCursorStmt", "portalname"}:    true,
 	{"FetchStmt", "portalname"}:            true,
 	{"ClosePortalStmt", "portalname"}:      true,
 	{"RawStmt", "stmt_len"}:                true,
 	{"RawStmt", "stmt_location"}:           true,
 	{"JsonTablePathSpec", "name_location"}: true,
+	{"CreateRoleStmt", "role"}:             true,
+	{"RenameStmt", "newname"}:              true,
+	{"RenameStmt", "subname"}:              true,
+	{"RoleSpec", "rolename"}:               true,
 	// JsonTablePath.value and JsonTablePlan embeds exist only in the C
 	// structs, not in the proto, so their skips need no entry here.
 }
@@ -413,17 +420,21 @@ func (ctx *context) fields(m protoreflect.Message, parentType, fieldName string,
 			if !m.Has(fd) {
 				continue
 			}
+			sub := v.Message()
+			isNode := string(sub.Descriptor().Name()) == "Node"
+			if !isNode && depth+1 >= maxDepth {
+				// FINGERPRINT_SPECIFIC_NODE_PTR's own depth cutoff (since
+				// libpg_query 18.1.0): the field is skipped, name included.
+				continue
+			}
 			mark := len(ctx.buf)
 			ctx.str(name)
 			after := len(ctx.buf)
-			sub := v.Message()
-			if string(sub.Descriptor().Name()) == "Node" {
+			if isNode {
 				ctx.node(sub.Interface().(*ast.Node), msgName, name, depth+1)
 			} else {
 				// Specific node pointers walk the fields directly, without
-				// the type-name string the Node dispatch writes — and, as in
-				// the generated C, without a depth cutoff (only
-				// _fingerprintNode checks the depth).
+				// the type-name string the Node dispatch writes.
 				ctx.fields(sub, msgName, name, depth+1)
 			}
 			if len(ctx.buf) == after {
@@ -467,7 +478,8 @@ func enumName(fd protoreflect.FieldDescriptor, n protoreflect.EnumNumber) string
 	return string(fd.Enum().Values().ByNumber(n).Name())
 }
 
-// rangeVarFields is 18.0.0's hand-written _fingerprintRangeVar body
+// rangeVarFields is the custom _fingerprintRangeVar (pg_query_fingerprint.c
+// since 18.1.0) at the default fingerprint options
 // (FINGERPRINT_RANGE_VAR_BODY): it mirrors PostgreSQL's post-analysis query
 // jumble for relation references. In SELECT/DML contexts the user alias
 // contributes (and suppresses the relation name), and the schema name is

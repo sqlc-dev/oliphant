@@ -348,10 +348,56 @@ VACUUM psql_pipeline \bind \sendpipeline
 SELECT 1 \bind \sendpipeline
 VACUUM psql_pipeline \bind \sendpipeline
 
--- Clean up
-DROP TABLE psql_pipeline
+-- Deferred constraint violation at commit time in a pipeline.
+CREATE TABLE psql_pipeline_defer (a INTEGER PRIMARY KEY DEFERRABLE INITIALLY DEFERRED)
 --
 ERROR: syntax error at or near "\"
 CURSORPOS: 57
 FILENAME: scan.l
 FUNCNAME: scanner_yyerror
+== 025
+INSERT INTO psql_pipeline_defer VALUES ($1), ($1) RETURNING * \bind 1 \sendpipeline
+
+-- Same with \syncpipeline and commands after the failing sync.
+INSERT INTO psql_pipeline_defer VALUES ($1), ($1) \bind 1 \sendpipeline
+SELECT $1 \bind 'after_sync_1' \sendpipeline
+
+-- More patterns with more \syncpipeline, more commands and \getresults
+INSERT INTO psql_pipeline_defer VALUES ($1), ($1) \bind 1 \sendpipeline
+INSERT INTO psql_pipeline_defer VALUES ($1), ($1) \bind 1 \sendpipeline
+SELECT $1 \bind 'after_sync_1' \sendpipeline
+SELECT $1 \bind 'after_sync_2' \sendpipeline
+INSERT INTO psql_pipeline_defer VALUES ($1), ($1) \bind 1 \sendpipeline
+INSERT INTO psql_pipeline_defer VALUES ($1), ($1) \bind 1 \sendpipeline
+SELECT $1 \bind 'after_sync_1' \sendpipeline
+SELECT $1 \bind 'after_sync_2' \sendpipeline
+INSERT INTO psql_pipeline_defer VALUES ($1), ($1) \bind 1 \sendpipeline
+INSERT INTO psql_pipeline_defer VALUES ($1), ($1) \bind 1 \sendpipeline
+SELECT $1 \bind 'after_sync_3' \sendpipeline
+SELECT $1 \bind 'after_sync_4' \sendpipeline
+SELECT $1 \bind 'after_sync_5' \sendpipeline
+
+-- Deferred error combined with a regular command error after the sync.
+INSERT INTO psql_pipeline_defer VALUES ($1), ($1) \bind 1 \sendpipeline
+SELECT $1 \bind \sendpipeline
+SELECT $1 \bind 'after_error' \sendpipeline
+
+-- Empty sync segment followed by a deferred error.
+INSERT INTO psql_pipeline_defer VALUES ($1), ($1) \bind 1 \sendpipeline
+
+-- Deferred error with \getresults reading results one at a time.
+INSERT INTO psql_pipeline_defer VALUES ($1), ($1) \bind 1 \sendpipeline
+SELECT $1 \bind 'partial' \sendpipeline
+
+DROP TABLE psql_pipeline_defer
+--
+ERROR: syntax error at or near "\"
+CURSORPOS: 63
+FILENAME: scan.l
+FUNCNAME: scanner_yyerror
+== 026
+-- Clean up
+DROP TABLE psql_pipeline
+--
+TABLE: name="psql_pipeline" schema="" table="psql_pipeline" ctx=DDL
+STMT: DropStmt

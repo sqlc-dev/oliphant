@@ -212,7 +212,7 @@ non_newline			[^\n\r]
 
 comment			("--"{non_newline}*)
 
-whitespace		({space}+)
+whitespace		({space}+|{comment})
 
 /*
  * SQL requires at least one newline in the whitespace separating
@@ -221,8 +221,8 @@ whitespace		({space}+)
  * it, whereas {whitespace} should generally have a * after it...
  */
 
-special_whitespace		({space}+)
-non_newline_whitespace	({non_newline_space})
+special_whitespace		({space}+|{comment}{newline})
+non_newline_whitespace	({non_newline_space}|{comment})
 whitespace_with_newline	({non_newline_whitespace}*{newline}{special_whitespace}*)
 
 quote			'
@@ -439,13 +439,17 @@ other			.
 
 %%
 
-{whitespace}	{
+{space}+	{
 					/* ignore */
 				}
 
 {comment}	{
-					SET_YYLLOC();
-					return SQL_COMMENT;
+					/* ignore, unless comments were requested as tokens */
+					if (yyextra->return_comments)
+					{
+						SET_YYLLOC();
+						return SQL_COMMENT;
+					}
 				}
 
 {xcstart}		{
@@ -468,8 +472,11 @@ other			.
 					if (yyextra->xcdepth <= 0)
 					{
 						BEGIN(INITIAL);
-						yyextra->yyllocend = yytext - yyextra->scanbuf + yyleng;
-						return C_COMMENT;
+						if (yyextra->return_comments)
+						{
+							yyextra->yyllocend = yytext - yyextra->scanbuf + yyleng;
+							return C_COMMENT;
+						}
 					}
 					else
 						(yyextra->xcdepth)--;
@@ -1279,6 +1286,7 @@ scanner_init(const char *str,
 	yyext->backslash_quote = backslash_quote;
 	yyext->escape_string_warning = escape_string_warning;
 	yyext->standard_conforming_strings = standard_conforming_strings;
+	yyext->return_comments = false;
 
 	/*
 	 * Make a scan buffer with special termination needed by flex.

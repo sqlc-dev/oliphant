@@ -46,14 +46,12 @@ func TestFilterMerges(t *testing.T) {
 		{"WITHOUT TIME", []ast.Token{ast.Token_WITHOUT_LA, ast.Token_TIME}},
 		// parser.c: FORMAT → FORMAT_LA before JSON
 		{"FORMAT JSON", []ast.Token{ast.Token_FORMAT_LA, ast.Token_JSON}},
-		// Comment tokens are dropped by the filter, but the lookahead is a
-		// raw core_yylex call: a comment BETWEEN a merge pair blocks the
-		// merge. That is real pinned-oracle behavior (libpg_query's
-		// comments-as-tokens patch): pg_query_go v6.2.2 fails
-		// "SELECT 1 WHERE 1 NOT /* c */ IN (2)" with a syntax error where
-		// vanilla PostgreSQL would accept it.
-		{"NOT /* c */ IN", []ast.Token{ast.Token_NOT, ast.Token_IN_P}},
-		{"NOT -- c\nIN", []ast.Token{ast.Token_NOT, ast.Token_IN_P}},
+		// Since libpg_query 18.1.0 (#378) the scanner treats comments as
+		// whitespace when parsing, as vanilla PostgreSQL does, so a comment
+		// between a merge pair no longer blocks the merge (pg_query_go
+		// v6.2.2, at 17-6.2.2, rejected "SELECT 1 WHERE 1 NOT /* c */ IN (2)").
+		{"NOT /* c */ IN", []ast.Token{ast.Token_NOT_LA, ast.Token_IN_P}},
+		{"NOT -- c\nIN", []ast.Token{ast.Token_NOT_LA, ast.Token_IN_P}},
 	}
 	for _, tc := range tests {
 		got := filterKinds(t, tc.input)

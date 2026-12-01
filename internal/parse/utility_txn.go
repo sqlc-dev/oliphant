@@ -116,11 +116,14 @@ func (p *parser) parsePrepareTransactionStmt() *ast.Node {
 	})
 }
 
-// parseNotifyStmt is gram.y's NotifyStmt.
+// parseNotifyStmt is gram.y's NotifyStmt (NOTIFY ColId ',' Sconst | NOTIFY
+// ColId — libpg_query patch 15 inlines notify_payload to record
+// payload_location).
 func (p *parser) parseNotifyStmt() *ast.Node {
 	p.expect(ast.Token_NOTIFY)
 	n := &ast.NotifyStmt{Conditionname: p.colId()}
 	if p.have(ast.Token(',')) {
+		n.PayloadLocation = p.peek().Start
 		n.Payload = p.sconst()
 	}
 	return &ast.Node{Node: &ast.Node_NotifyStmt{NotifyStmt: n}}

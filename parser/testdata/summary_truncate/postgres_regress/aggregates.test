@@ -2060,40 +2060,72 @@ STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT y, z FROM t2 GROUP BY y, z"
 == 213
 -- truncate_limit: 100
+drop table t1 cascade
+--
+TABLE: name="t1" schema="" table="t1" ctx=DDL
+STMT: DropStmt
+TRUNCATED: "DROP TABLE t1 CASCADE"
+== 214
+-- truncate_limit: 100
+drop table t2
+--
+TABLE: name="t2" schema="" table="t2" ctx=DDL
+STMT: DropStmt
+TRUNCATED: "DROP TABLE t2"
+== 215
+-- truncate_limit: 100
+drop table t3
+--
+TABLE: name="t3" schema="" table="t3" ctx=DDL
+STMT: DropStmt
+TRUNCATED: "DROP TABLE t3"
+== 216
+-- truncate_limit: 100
+drop table p_t1
+--
+TABLE: name="p_t1" schema="" table="p_t1" ctx=DDL
+STMT: DropStmt
+TRUNCATED: "DROP TABLE p_t1"
+== 217
+-- truncate_limit: 100
+-- A composite type used by the tests below to exercise the asymmetry
+-- between record_ops (per-field equality, the default) and record_image_ops
+-- (bytewise equality): values like row(1.0) and row(1.00) are field-equal
+-- but byte-distinct.
+create type avg_rec as (x numeric)
+--
+STMT: CompositeTypeStmt
+TRUNCATED: "CREATE TYPE avg_rec AS (x numeric)"
+== 218
+-- truncate_limit: 100
 -- A unique index proves uniqueness only under its own opfamily.  When the
 -- GROUP BY's eqop comes from a different opfamily with looser equality,
 -- rows the index regards as distinct can collapse into one GROUP BY group,
 -- so the index is not usable for removing redundant columns.
-create type t_rec as (x numeric)
---
-STMT: CompositeTypeStmt
-TRUNCATED: "CREATE TYPE t_rec AS (x numeric)"
-== 214
--- truncate_limit: 100
-create temp table t_opf (a t_rec not null, b text)
+create temp table t_opf (a avg_rec not null, b text)
 --
 TABLE: name="t_opf" schema="" table="t_opf" ctx=DDL
 STMT: CreateStmt
-TRUNCATED: "CREATE TEMPORARY TABLE t_opf (a t_rec NOT NULL, b text)"
-== 215
+TRUNCATED: "CREATE TEMPORARY TABLE t_opf (a avg_rec NOT NULL, b text)"
+== 219
 -- truncate_limit: 100
 create unique index on t_opf (a record_image_ops)
 --
 TABLE: name="t_opf" schema="" table="t_opf" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX ON t_opf USING btree (a record_image_ops)"
-== 216
+== 220
 -- truncate_limit: 100
 -- (1.0) and (1.00) are bytewise distinct but logically equal as records;
 -- the index admits both, but GROUP BY a (default record_ops) would merge
 -- them, so b must be retained as a grouping key.
-insert into t_opf values (row(1.0)::t_rec, 'X'), (row(1.00)::t_rec, 'Y')
+insert into t_opf values (row(1.0)::avg_rec, 'X'), (row(1.00)::avg_rec, 'Y')
 --
 TABLE: name="t_opf" schema="" table="t_opf" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
-TRUNCATED: "INSERT INTO t_opf VALUES (ROW(1.0)::t_rec, 'X'), (ROW(1.00)::t_rec, 'Y')"
-== 217
+TRUNCATED: "INSERT INTO t_opf VALUES (ROW(1.0)::avg_rec, 'X'), (ROW(1.00)::avg_rec, 'Y')"
+== 221
 -- truncate_limit: 100
 explain (costs off)
 select a, b from t_opf group by a, b order by b
@@ -2102,55 +2134,111 @@ TABLE: name="t_opf" schema="" table="t_opf" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a, b FROM t_opf GROUP BY a, b ORDER BY b"
-== 218
+== 222
 -- truncate_limit: 100
 select a, b from t_opf group by a, b order by b
 --
 TABLE: name="t_opf" schema="" table="t_opf" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT a, b FROM t_opf GROUP BY a, b ORDER BY b"
-== 219
+== 223
 -- truncate_limit: 100
 drop table t_opf
 --
 TABLE: name="t_opf" schema="" table="t_opf" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE t_opf"
-== 220
--- truncate_limit: 100
-drop type t_rec
---
-STMT: DropStmt
-TRUNCATED: "DROP TYPE t_rec"
-== 221
--- truncate_limit: 100
-drop table t1 cascade
---
-TABLE: name="t1" schema="" table="t1" ctx=DDL
-STMT: DropStmt
-TRUNCATED: "DROP TABLE t1 CASCADE"
-== 222
--- truncate_limit: 100
-drop table t2
---
-TABLE: name="t2" schema="" table="t2" ctx=DDL
-STMT: DropStmt
-TRUNCATED: "DROP TABLE t2"
-== 223
--- truncate_limit: 100
-drop table t3
---
-TABLE: name="t3" schema="" table="t3" ctx=DDL
-STMT: DropStmt
-TRUNCATED: "DROP TABLE t3"
 == 224
 -- truncate_limit: 100
-drop table p_t1
+-- A HAVING clause that uses an equality operator from a different opfamily
+-- than the GROUP BY's eqop must NOT be pushed down to WHERE.
+create temp table t_having (id int, a avg_rec)
 --
-TABLE: name="p_t1" schema="" table="p_t1" ctx=DDL
-STMT: DropStmt
-TRUNCATED: "DROP TABLE p_t1"
+TABLE: name="t_having" schema="" table="t_having" ctx=DDL
+STMT: CreateStmt
+TRUNCATED: "CREATE TEMPORARY TABLE t_having (id int, a avg_rec)"
 == 225
+-- truncate_limit: 100
+insert into t_having values
+  (1, row(1.0)::avg_rec),
+  (2, row(1.00)::avg_rec),
+  (3, row(2)::avg_rec)
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=DML
+STMT: InsertStmt
+STMT: SelectStmt
+TRUNCATED: "INSERT INTO t_having VALUES (1, ROW(1.0)::avg_rec), (2, ROW(1.00)::avg_rec), (3, ROW(2)::avg_rec)"
+== 226
+-- truncate_limit: 100
+-- the clause must stay in HAVING
+explain (costs off)
+select a, count(*) from t_having group by a having a *= row(1.0)::avg_rec
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a, count(*) FROM t_having GROUP BY a HAVING a *= ROW(1.0)::avg_rec"
+== 227
+-- truncate_limit: 100
+select a, count(*) from t_having group by a having a *= row(1.0)::avg_rec
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: SelectStmt
+TRUNCATED: "SELECT a, count(*) FROM t_having GROUP BY a HAVING a *= ROW(1.0)::avg_rec"
+== 228
+-- truncate_limit: 100
+-- the clause must stay in HAVING
+explain (costs off)
+select a, count(*) from t_having group by a having a *= any (array[row(1.0)::avg_rec])
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a, count(*) FROM t_having GROUP BY a HAVING a *= ANY(ARRAY[ROW(1.0)::a..."
+== 229
+-- truncate_limit: 100
+select a, count(*) from t_having group by a having a *= any (array[row(1.0)::avg_rec])
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: SelectStmt
+TRUNCATED: "SELECT a, count(*) FROM t_having GROUP BY a HAVING a *= ANY(ARRAY[ROW(1.0)::avg_rec])"
+== 230
+-- truncate_limit: 100
+-- the clause can be pushed down to WHERE
+explain (costs off)
+select a, count(*) from t_having group by a having a = row(1.0)::avg_rec
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a, count(*) FROM t_having GROUP BY a HAVING a = ROW(1.0)::avg_rec"
+== 231
+-- truncate_limit: 100
+select a, count(*) from t_having group by a having a = row(1.0)::avg_rec
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+STMT: SelectStmt
+TRUNCATED: "SELECT a, count(*) FROM t_having GROUP BY a HAVING a = ROW(1.0)::avg_rec"
+== 232
+-- truncate_limit: 100
+drop table t_having
+--
+TABLE: name="t_having" schema="" table="t_having" ctx=DDL
+STMT: DropStmt
+TRUNCATED: "DROP TABLE t_having"
+== 233
+-- truncate_limit: 100
+drop type avg_rec
+--
+STMT: DropStmt
+TRUNCATED: "DROP TYPE avg_rec"
+== 234
 -- truncate_limit: 100
 |--
 -- Test GROUP BY matching of join columns that are type-coerced due to USING
@@ -2161,14 +2249,14 @@ create temp table t1(f1 int, f2 int)
 TABLE: name="t1" schema="" table="t1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE t1 (f1 int, f2 int)"
-== 226
+== 235
 -- truncate_limit: 100
 create temp table t2(f1 bigint, f2 oid)
 --
 TABLE: name="t2" schema="" table="t2" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE t2 (f1 bigint, f2 oid)"
-== 227
+== 236
 -- truncate_limit: 100
 select f1 from t1 left join t2 using (f1) group by f1
 --
@@ -2176,7 +2264,7 @@ TABLE: name="t1" schema="" table="t1" ctx=Select
 TABLE: name="t2" schema="" table="t2" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT f1 FROM t1 LEFT JOIN t2 USING (f1) GROUP BY f1"
-== 228
+== 237
 -- truncate_limit: 100
 select f1 from t1 left join t2 using (f1) group by t1.f1
 --
@@ -2184,7 +2272,7 @@ TABLE: name="t1" schema="" table="t1" ctx=Select
 TABLE: name="t2" schema="" table="t2" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT f1 FROM t1 LEFT JOIN t2 USING (f1) GROUP BY t1.f1"
-== 229
+== 238
 -- truncate_limit: 100
 select t1.f1 from t1 left join t2 using (f1) group by t1.f1
 --
@@ -2192,7 +2280,7 @@ TABLE: name="t1" schema="" table="t1" ctx=Select
 TABLE: name="t2" schema="" table="t2" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT t1.f1 FROM t1 LEFT JOIN t2 USING (f1) GROUP BY t1.f1"
-== 230
+== 239
 -- truncate_limit: 100
 -- only this one should fail:
 select t1.f1 from t1 left join t2 using (f1) group by f1
@@ -2201,7 +2289,7 @@ TABLE: name="t1" schema="" table="t1" ctx=Select
 TABLE: name="t2" schema="" table="t2" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT t1.f1 FROM t1 LEFT JOIN t2 USING (f1) GROUP BY f1"
-== 231
+== 240
 -- truncate_limit: 100
 -- check case where we have to inject nullingrels into coerced join alias
 select f1, count(*) from
@@ -2215,7 +2303,7 @@ ALIAS: "x"="t1"
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT f1, count(*) FROM t1 x(x0, x1) LEFT JOIN (t1 LEFT JOIN t2 USING (f1)) ON x0 = 0 GROUP BY f1"
-== 232
+== 241
 -- truncate_limit: 100
 -- same, for a RelabelType coercion
 select f2, count(*) from
@@ -2229,7 +2317,7 @@ ALIAS: "x"="t1"
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT f2, count(*) FROM t1 x(x0, x1) LEFT JOIN (t1 LEFT JOIN t2 USING (f2)) ON x0 = 0 GROUP BY f2"
-== 233
+== 242
 -- truncate_limit: 100
 -- check that we preserve join alias in GROUP BY expressions
 create temp view v1 as
@@ -2241,20 +2329,20 @@ TABLE: name="t2" schema="" table="t2" ctx=Select
 STMT: ViewStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TEMPORARY VIEW v1 AS SELECT f1::int FROM t1 LEFT JOIN t2 USING (f1) GROUP BY f1"
-== 234
+== 243
 -- truncate_limit: 100
 select pg_get_viewdef('v1'::regclass)
 --
 FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT pg_get_viewdef('v1'::regclass)"
-== 235
+== 244
 -- truncate_limit: 100
 drop view v1
 --
 STMT: DropStmt
 TRUNCATED: "DROP VIEW v1"
-== 236
+== 245
 -- truncate_limit: 100
 drop table t1, t2
 --
@@ -2262,7 +2350,7 @@ TABLE: name="t1" schema="" table="t1" ctx=DDL
 TABLE: name="t2" schema="" table="t2" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE t1, t2"
-== 237
+== 246
 -- truncate_limit: 100
 |--
 -- Test planner's selection of pathkeys for ORDER BY aggregates
@@ -2280,7 +2368,7 @@ FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT sum(two ORDER BY two), max(four ORDER BY four), min(four ORDER BY four..."
-== 238
+== 247
 -- truncate_limit: 100
 -- Ensure we order by two.  It's a tie between ordering by two and four but
 -- we tiebreak on the aggregate's position.
@@ -2298,7 +2386,7 @@ FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT sum(two ORDER BY two), max(four ORDER BY four), min(four ORDER BY four..."
-== 239
+== 248
 -- truncate_limit: 100
 -- Similar to above, but tiebreak on ordering by four
 explain (costs off)
@@ -2315,7 +2403,7 @@ FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT max(four ORDER BY four), sum(two ORDER BY two), min(four ORDER BY four..."
-== 240
+== 249
 -- truncate_limit: 100
 -- Ensure this one orders by ten since there are 3 aggregates that require ten
 -- vs two that suit two and four.
@@ -2337,7 +2425,7 @@ FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT max(four ORDER BY four), sum(two ORDER BY two), min(four ORDER BY four..."
-== 241
+== 250
 -- truncate_limit: 100
 -- Try a case involving a GROUP BY clause where the GROUP BY column is also
 -- part of an aggregate's ORDER BY clause.  We want a sort order that works
@@ -2356,7 +2444,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT sum(unique1 ORDER BY ten, two), sum(unique1 ORDER BY four), sum(unique..."
-== 242
+== 251
 -- truncate_limit: 100
 -- Ensure that we never choose to provide presorted input to an Aggref with
 -- a volatile function in the ORDER BY / DISTINCT clause.  We want to ensure
@@ -2381,7 +2469,7 @@ FUNCTION: name="random" function="random" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT sum(unique1 ORDER BY two), sum(unique1 ORDER BY four), sum(unique1 ORD..."
-== 243
+== 252
 -- truncate_limit: 100
 -- Ensure consecutive NULLs are properly treated as distinct from each other
 select array_agg(distinct val)
@@ -2391,14 +2479,14 @@ FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT array_agg(DISTINCT val) FROM (SELECT NULL AS val FROM generate_series(1, 2))"
-== 244
+== 253
 -- truncate_limit: 100
 -- Ensure no ordering is requested when enable_presorted_aggregate is off
 set enable_presorted_aggregate to off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_presorted_aggregate TO OFF"
-== 245
+== 254
 -- truncate_limit: 100
 explain (costs off)
 select sum(two order by two) from tenk1
@@ -2408,13 +2496,13 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT sum(two ORDER BY two) FROM tenk1"
-== 246
+== 255
 -- truncate_limit: 100
 reset enable_presorted_aggregate
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_presorted_aggregate"
-== 247
+== 256
 -- truncate_limit: 100
 |--
 -- Test cases with FILTER clause
@@ -2429,7 +2517,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT sum(two ORDER BY two) FILTER (WHERE two > 1) FROM tenk1"
-== 248
+== 257
 -- truncate_limit: 100
 -- Ensure we presort for RelabelType'd Vars
 explain (costs off)
@@ -2442,7 +2530,7 @@ FUNCTION: name="length" function="length" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT string_agg(DISTINCT f1, ',') FILTER (WHERE length(f1) > 1) FROM varcha..."
-== 249
+== 258
 -- truncate_limit: 100
 -- Ensure we don't presort when the aggregate's argument contains an
 -- explicit cast.
@@ -2456,7 +2544,7 @@ FUNCTION: name="length" function="length" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT string_agg(DISTINCT f1::varchar(2), ',') FILTER (WHERE length(f1) > 1)..."
-== 250
+== 259
 -- truncate_limit: 100
 |--
 -- Test combinations of DISTINCT and/or ORDER BY
@@ -2468,7 +2556,7 @@ select array_agg(a order by b)
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT array_agg(a ORDER BY b) FROM (VALUES (1, 4), (2, 3), (3, 1), (4, 2)) v(a, b)"
-== 251
+== 260
 -- truncate_limit: 100
 select array_agg(a order by a)
   from (values (1,4),(2,3),(3,1),(4,2)) v(a,b)
@@ -2476,7 +2564,7 @@ select array_agg(a order by a)
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT array_agg(a ORDER BY a) FROM (VALUES (1, 4), (2, 3), (3, 1), (4, 2)) v(a, b)"
-== 252
+== 261
 -- truncate_limit: 100
 select array_agg(a order by a desc)
   from (values (1,4),(2,3),(3,1),(4,2)) v(a,b)
@@ -2484,7 +2572,7 @@ select array_agg(a order by a desc)
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT array_agg(a ORDER BY a DESC) FROM (VALUES (1, 4), (2, 3), (3, 1), (4, 2)) v(a, b)"
-== 253
+== 262
 -- truncate_limit: 100
 select array_agg(b order by a desc)
   from (values (1,4),(2,3),(3,1),(4,2)) v(a,b)
@@ -2492,7 +2580,7 @@ select array_agg(b order by a desc)
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT array_agg(b ORDER BY a DESC) FROM (VALUES (1, 4), (2, 3), (3, 1), (4, 2)) v(a, b)"
-== 254
+== 263
 -- truncate_limit: 100
 select array_agg(distinct a)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
@@ -2500,7 +2588,7 @@ select array_agg(distinct a)
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT array_agg(DISTINCT a) FROM (VALUES (1), (2), (1), (3), (NULL), (2)) v(a)"
-== 255
+== 264
 -- truncate_limit: 100
 select array_agg(distinct a order by a)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
@@ -2508,7 +2596,7 @@ select array_agg(distinct a order by a)
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT array_agg(DISTINCT a ORDER BY a) FROM (VALUES (1), (2), (1), (3), (NULL), (2)) v(a)"
-== 256
+== 265
 -- truncate_limit: 100
 select array_agg(distinct a order by a desc)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
@@ -2516,7 +2604,7 @@ select array_agg(distinct a order by a desc)
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT array_agg(DISTINCT a ORDER BY a DESC) FROM (VALUES (1), (2), (1), (3), (NULL), (2)) v(a)"
-== 257
+== 266
 -- truncate_limit: 100
 select array_agg(distinct a order by a desc nulls last)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
@@ -2524,7 +2612,7 @@ select array_agg(distinct a order by a desc nulls last)
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT array_agg(DISTINCT a ORDER BY a DESC NULLS LAST) FROM (VALUES (...)) v(a)"
-== 258
+== 267
 -- truncate_limit: 100
 -- multi-arg aggs, strict/nonstrict, distinct/order by
 
@@ -2534,7 +2622,7 @@ select aggfstr(a,b,c)
 FUNCTION: name="aggfstr" function="aggfstr" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT aggfstr(a, b, c) FROM (VALUES (...)) v(a, b, c)"
-== 259
+== 268
 -- truncate_limit: 100
 select aggfns(a,b,c)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
@@ -2542,7 +2630,7 @@ select aggfns(a,b,c)
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT aggfns(a, b, c) FROM (VALUES (...)) v(a, b, c)"
-== 260
+== 269
 -- truncate_limit: 100
 select aggfstr(distinct a,b,c)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
@@ -2552,7 +2640,7 @@ FUNCTION: name="aggfstr" function="aggfstr" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT aggfstr(DISTINCT a, b, c) FROM (VALUES (...)) v(a, b, c), generate_series(1, 3) i"
-== 261
+== 270
 -- truncate_limit: 100
 select aggfns(distinct a,b,c)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
@@ -2562,7 +2650,7 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT aggfns(DISTINCT a, b, c) FROM (VALUES (...)) v(a, b, c), generate_series(1, 3) i"
-== 262
+== 271
 -- truncate_limit: 100
 select aggfstr(distinct a,b,c order by b)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
@@ -2572,7 +2660,7 @@ FUNCTION: name="aggfstr" function="aggfstr" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT aggfstr(DISTINCT a, b, c ORDER BY b) FROM (VALUES (...)) v(a, b, c), generate_series(1, 3) i"
-== 263
+== 272
 -- truncate_limit: 100
 select aggfns(distinct a,b,c order by b)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
@@ -2582,7 +2670,7 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT aggfns(DISTINCT a, b, c ORDER BY b) FROM (VALUES (...)) v(a, b, c), generate_series(1, 3) i"
-== 264
+== 273
 -- truncate_limit: 100
 -- test specific code paths
 
@@ -2594,7 +2682,7 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(a, b, c), generate_series(1, 2) i"
-== 265
+== 274
 -- truncate_limit: 100
 select aggfns(distinct a,a,c order by c using ~<~)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
@@ -2604,7 +2692,7 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(a, b, c), generate_series(1, 2) i"
-== 266
+== 275
 -- truncate_limit: 100
 select aggfns(distinct a,a,c order by a)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
@@ -2614,7 +2702,7 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT aggfns(DISTINCT a, a, c ORDER BY a) FROM (VALUES (...)) v(a, b, c), generate_series(1, 2) i"
-== 267
+== 276
 -- truncate_limit: 100
 select aggfns(distinct a,b,c order by a,c using ~<~,b)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
@@ -2624,7 +2712,7 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(a, b, c), generate_series(1, 2) i"
-== 268
+== 277
 -- truncate_limit: 100
 -- test a more complex permutation that has previous caused issues
 select
@@ -2643,7 +2731,7 @@ FILTER: schema="" table="a" column="id"
 FILTER: schema="" table="b" column="id"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM unnest(ARRAY[1]) a(id)"
-== 269
+== 278
 -- truncate_limit: 100
 -- check node I/O via view creation and usage, also deparsing logic
 
@@ -2656,85 +2744,6 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 STMT: ViewStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE VIEW agg_view1 AS SELECT aggfns(a, b, c) FROM (VALUES (1, 3, 'foo'), (0, NULL, NULL), (2, ..."
-== 270
--- truncate_limit: 100
-select * from agg_view1
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
-STMT: SelectStmt
-TRUNCATED: "SELECT * FROM agg_view1"
-== 271
--- truncate_limit: 100
-select pg_get_viewdef('agg_view1'::regclass)
---
-FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
-STMT: SelectStmt
-TRUNCATED: "SELECT pg_get_viewdef('agg_view1'::regclass)"
-== 272
--- truncate_limit: 100
-create or replace view agg_view1 as
-  select aggfns(distinct a,b,c)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
-         generate_series(1,3) i
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
-FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
-FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
-STMT: ViewStmt
-STMT: SelectStmt
-TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(DISTINCT a, b, c) FROM (VALUES (1, 3, 'foo'), (..."
-== 273
--- truncate_limit: 100
-select * from agg_view1
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
-STMT: SelectStmt
-TRUNCATED: "SELECT * FROM agg_view1"
-== 274
--- truncate_limit: 100
-select pg_get_viewdef('agg_view1'::regclass)
---
-FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
-STMT: SelectStmt
-TRUNCATED: "SELECT pg_get_viewdef('agg_view1'::regclass)"
-== 275
--- truncate_limit: 100
-create or replace view agg_view1 as
-  select aggfns(distinct a,b,c order by b)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
-         generate_series(1,3) i
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
-FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
-FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
-STMT: ViewStmt
-STMT: SelectStmt
-TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(DISTINCT a, b, c ORDER BY b) FROM (VALUES (1, 3..."
-== 276
--- truncate_limit: 100
-select * from agg_view1
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
-STMT: SelectStmt
-TRUNCATED: "SELECT * FROM agg_view1"
-== 277
--- truncate_limit: 100
-select pg_get_viewdef('agg_view1'::regclass)
---
-FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
-STMT: SelectStmt
-TRUNCATED: "SELECT pg_get_viewdef('agg_view1'::regclass)"
-== 278
--- truncate_limit: 100
-create or replace view agg_view1 as
-  select aggfns(a,b,c order by b+1)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
---
-TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
-FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
-STMT: ViewStmt
-STMT: SelectStmt
-TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(a, b, c ORDER BY b + 1) FROM (VALUES (1, 3, 'fo..."
 == 279
 -- truncate_limit: 100
 select * from agg_view1
@@ -2752,14 +2761,16 @@ TRUNCATED: "SELECT pg_get_viewdef('agg_view1'::regclass)"
 == 281
 -- truncate_limit: 100
 create or replace view agg_view1 as
-  select aggfns(a,a,c order by b)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+  select aggfns(distinct a,b,c)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
+         generate_series(1,3) i
 --
 TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
+FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: ViewStmt
 STMT: SelectStmt
-TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(a, a, c ORDER BY b) FROM (VALUES (1, 3, 'foo'),..."
+TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(DISTINCT a, b, c) FROM (VALUES (1, 3, 'foo'), (..."
 == 282
 -- truncate_limit: 100
 select * from agg_view1
@@ -2777,14 +2788,16 @@ TRUNCATED: "SELECT pg_get_viewdef('agg_view1'::regclass)"
 == 284
 -- truncate_limit: 100
 create or replace view agg_view1 as
-  select aggfns(a,b,c order by c using ~<~)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+  select aggfns(distinct a,b,c order by b)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
+         generate_series(1,3) i
 --
 TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
+FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: ViewStmt
 STMT: SelectStmt
-TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(a, b, c ORDER BY c USING ~<~) FROM (VALUES (1, ..."
+TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(DISTINCT a, b, c ORDER BY b) FROM (VALUES (1, 3..."
 == 285
 -- truncate_limit: 100
 select * from agg_view1
@@ -2802,16 +2815,14 @@ TRUNCATED: "SELECT pg_get_viewdef('agg_view1'::regclass)"
 == 287
 -- truncate_limit: 100
 create or replace view agg_view1 as
-  select aggfns(distinct a,b,c order by a,c using ~<~,b)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
-         generate_series(1,2) i
+  select aggfns(a,b,c order by b+1)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
 --
 TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
 FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
-FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: ViewStmt
 STMT: SelectStmt
-TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(DISTINCT a, b, c ORDER BY a, c USING ~<~, b) FR..."
+TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(a, b, c ORDER BY b + 1) FROM (VALUES (1, 3, 'fo..."
 == 288
 -- truncate_limit: 100
 select * from agg_view1
@@ -2828,11 +2839,88 @@ STMT: SelectStmt
 TRUNCATED: "SELECT pg_get_viewdef('agg_view1'::regclass)"
 == 290
 -- truncate_limit: 100
+create or replace view agg_view1 as
+  select aggfns(a,a,c order by b)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
+FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
+STMT: ViewStmt
+STMT: SelectStmt
+TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(a, a, c ORDER BY b) FROM (VALUES (1, 3, 'foo'),..."
+== 291
+-- truncate_limit: 100
+select * from agg_view1
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM agg_view1"
+== 292
+-- truncate_limit: 100
+select pg_get_viewdef('agg_view1'::regclass)
+--
+FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
+STMT: SelectStmt
+TRUNCATED: "SELECT pg_get_viewdef('agg_view1'::regclass)"
+== 293
+-- truncate_limit: 100
+create or replace view agg_view1 as
+  select aggfns(a,b,c order by c using ~<~)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
+FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
+STMT: ViewStmt
+STMT: SelectStmt
+TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(a, b, c ORDER BY c USING ~<~) FROM (VALUES (1, ..."
+== 294
+-- truncate_limit: 100
+select * from agg_view1
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM agg_view1"
+== 295
+-- truncate_limit: 100
+select pg_get_viewdef('agg_view1'::regclass)
+--
+FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
+STMT: SelectStmt
+TRUNCATED: "SELECT pg_get_viewdef('agg_view1'::regclass)"
+== 296
+-- truncate_limit: 100
+create or replace view agg_view1 as
+  select aggfns(distinct a,b,c order by a,c using ~<~,b)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
+         generate_series(1,2) i
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=DDL
+FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
+FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
+STMT: ViewStmt
+STMT: SelectStmt
+TRUNCATED: "CREATE OR REPLACE VIEW agg_view1 AS SELECT aggfns(DISTINCT a, b, c ORDER BY a, c USING ~<~, b) FR..."
+== 297
+-- truncate_limit: 100
+select * from agg_view1
+--
+TABLE: name="agg_view1" schema="" table="agg_view1" ctx=Select
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM agg_view1"
+== 298
+-- truncate_limit: 100
+select pg_get_viewdef('agg_view1'::regclass)
+--
+FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
+STMT: SelectStmt
+TRUNCATED: "SELECT pg_get_viewdef('agg_view1'::regclass)"
+== 299
+-- truncate_limit: 100
 drop view agg_view1
 --
 STMT: DropStmt
 TRUNCATED: "DROP VIEW agg_view1"
-== 291
+== 300
 -- truncate_limit: 100
 -- incorrect DISTINCT usage errors
 
@@ -2843,7 +2931,7 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT aggfns(DISTINCT a, b, c ORDER BY i) FROM (VALUES (...)) v(a, b, c), generate_series(1, 2) i"
-== 292
+== 301
 -- truncate_limit: 100
 select aggfns(distinct a,b,c order by a,b+1)
   from (values (1,1,'foo')) v(a,b,c), generate_series(1,2) i
@@ -2852,7 +2940,7 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(a, b, c), generate_series(1, 2) i"
-== 293
+== 302
 -- truncate_limit: 100
 select aggfns(distinct a,b,c order by a,b,i,c)
   from (values (1,1,'foo')) v(a,b,c), generate_series(1,2) i
@@ -2861,7 +2949,7 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(a, b, c), generate_series(1, 2) i"
-== 294
+== 303
 -- truncate_limit: 100
 select aggfns(distinct a,a,c order by a,b)
   from (values (1,1,'foo')) v(a,b,c), generate_series(1,2) i
@@ -2870,7 +2958,7 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(a, b, c), generate_series(1, 2) i"
-== 295
+== 304
 -- truncate_limit: 100
 -- string_agg tests
 select string_agg(a,',') from (values('aaaa'),('bbbb'),('cccc')) g(a)
@@ -2878,28 +2966,28 @@ select string_agg(a,',') from (values('aaaa'),('bbbb'),('cccc')) g(a)
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(a, ',') FROM (VALUES ('aaaa'), ('bbbb'), ('cccc')) g(a)"
-== 296
+== 305
 -- truncate_limit: 100
 select string_agg(a,',') from (values('aaaa'),(null),('bbbb'),('cccc')) g(a)
 --
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(a, ',') FROM (VALUES ('aaaa'), (NULL), ('bbbb'), ('cccc')) g(a)"
-== 297
+== 306
 -- truncate_limit: 100
 select string_agg(a,'AB') from (values(null),(null),('bbbb'),('cccc')) g(a)
 --
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(a, 'AB') FROM (VALUES (NULL), (NULL), ('bbbb'), ('cccc')) g(a)"
-== 298
+== 307
 -- truncate_limit: 100
 select string_agg(a,',') from (values(null),(null)) g(a)
 --
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(a, ',') FROM (VALUES (NULL), (NULL)) g(a)"
-== 299
+== 308
 -- truncate_limit: 100
 -- check some implicit casting cases, as per bug #5564
 select string_agg(distinct f1, ',' order by f1) from varchar_tbl
@@ -2908,7 +2996,7 @@ TABLE: name="varchar_tbl" schema="" table="varchar_tbl" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(DISTINCT f1, ',' ORDER BY f1) FROM varchar_tbl"
-== 300
+== 309
 -- truncate_limit: 100
 -- ok
 select string_agg(distinct f1::text, ',' order by f1) from varchar_tbl
@@ -2917,7 +3005,7 @@ TABLE: name="varchar_tbl" schema="" table="varchar_tbl" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(DISTINCT f1::text, ',' ORDER BY f1) FROM varchar_tbl"
-== 301
+== 310
 -- truncate_limit: 100
 -- not ok
 select string_agg(distinct f1, ',' order by f1::text) from varchar_tbl
@@ -2926,7 +3014,7 @@ TABLE: name="varchar_tbl" schema="" table="varchar_tbl" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(DISTINCT f1, ',' ORDER BY f1::text) FROM varchar_tbl"
-== 302
+== 311
 -- truncate_limit: 100
 -- not ok
 select string_agg(distinct f1::text, ',' order by f1::text) from varchar_tbl
@@ -2935,7 +3023,7 @@ TABLE: name="varchar_tbl" schema="" table="varchar_tbl" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(DISTINCT f1::text, ',' ORDER BY f1::text) FROM varchar_tbl"
-== 303
+== 312
 -- truncate_limit: 100
 -- ok
 
@@ -2945,7 +3033,7 @@ create table bytea_test_table(v bytea)
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE bytea_test_table (v bytea)"
-== 304
+== 313
 -- truncate_limit: 100
 select string_agg(v, '') from bytea_test_table
 --
@@ -2953,7 +3041,7 @@ TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(v, '') FROM bytea_test_table"
-== 305
+== 314
 -- truncate_limit: 100
 insert into bytea_test_table values(decode('ff','hex'))
 --
@@ -2962,7 +3050,7 @@ FUNCTION: name="decode" function="decode" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO bytea_test_table VALUES (decode('ff', 'hex'))"
-== 306
+== 315
 -- truncate_limit: 100
 select string_agg(v, '') from bytea_test_table
 --
@@ -2970,7 +3058,7 @@ TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(v, '') FROM bytea_test_table"
-== 307
+== 316
 -- truncate_limit: 100
 insert into bytea_test_table values(decode('aa','hex'))
 --
@@ -2979,7 +3067,7 @@ FUNCTION: name="decode" function="decode" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO bytea_test_table VALUES (decode('aa', 'hex'))"
-== 308
+== 317
 -- truncate_limit: 100
 select string_agg(v, '') from bytea_test_table
 --
@@ -2987,7 +3075,7 @@ TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(v, '') FROM bytea_test_table"
-== 309
+== 318
 -- truncate_limit: 100
 select string_agg(v, NULL) from bytea_test_table
 --
@@ -2995,7 +3083,7 @@ TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(v, NULL) FROM bytea_test_table"
-== 310
+== 319
 -- truncate_limit: 100
 select string_agg(v, decode('ee', 'hex')) from bytea_test_table
 --
@@ -3004,7 +3092,7 @@ FUNCTION: name="string_agg" function="string_agg" schema="" ctx=Call
 FUNCTION: name="decode" function="decode" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT string_agg(v, decode('ee', 'hex')) FROM bytea_test_table"
-== 311
+== 320
 -- truncate_limit: 100
 select min(v) from bytea_test_table
 --
@@ -3012,7 +3100,7 @@ TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT min(v) FROM bytea_test_table"
-== 312
+== 321
 -- truncate_limit: 100
 select max(v) from bytea_test_table
 --
@@ -3020,7 +3108,7 @@ TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT max(v) FROM bytea_test_table"
-== 313
+== 322
 -- truncate_limit: 100
 insert into bytea_test_table values(decode('ffff','hex'))
 --
@@ -3029,7 +3117,7 @@ FUNCTION: name="decode" function="decode" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO bytea_test_table VALUES (decode('ffff', 'hex'))"
-== 314
+== 323
 -- truncate_limit: 100
 insert into bytea_test_table values(decode('aaaa','hex'))
 --
@@ -3038,7 +3126,7 @@ FUNCTION: name="decode" function="decode" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO bytea_test_table VALUES (decode('aaaa', 'hex'))"
-== 315
+== 324
 -- truncate_limit: 100
 select min(v) from bytea_test_table
 --
@@ -3046,7 +3134,7 @@ TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT min(v) FROM bytea_test_table"
-== 316
+== 325
 -- truncate_limit: 100
 select max(v) from bytea_test_table
 --
@@ -3054,14 +3142,14 @@ TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT max(v) FROM bytea_test_table"
-== 317
+== 326
 -- truncate_limit: 100
 drop table bytea_test_table
 --
 TABLE: name="bytea_test_table" schema="" table="bytea_test_table" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE bytea_test_table"
-== 318
+== 327
 -- truncate_limit: 100
 -- Test parallel string_agg and array_agg
 create table pagg_test (x int, y int) with (autovacuum_enabled = off)
@@ -3069,7 +3157,7 @@ create table pagg_test (x int, y int) with (autovacuum_enabled = off)
 TABLE: name="pagg_test" schema="" table="pagg_test" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE pagg_test (x int, y int) WITH (autovacuum_enabled=off)"
-== 319
+== 328
 -- truncate_limit: 100
 insert into pagg_test
 select (case x % 4 when 1 then null else x end), x % 10
@@ -3080,43 +3168,43 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO pagg_test SELECT ... FROM generate_series(1, 5000) x"
-== 320
+== 329
 -- truncate_limit: 100
 set parallel_setup_cost TO 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET parallel_setup_cost TO 0"
-== 321
+== 330
 -- truncate_limit: 100
 set parallel_tuple_cost TO 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET parallel_tuple_cost TO 0"
-== 322
+== 331
 -- truncate_limit: 100
 set parallel_leader_participation TO 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET parallel_leader_participation TO 0"
-== 323
+== 332
 -- truncate_limit: 100
 set min_parallel_table_scan_size = 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET min_parallel_table_scan_size TO 0"
-== 324
+== 333
 -- truncate_limit: 100
 set bytea_output = 'escape'
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET bytea_output TO escape"
-== 325
+== 334
 -- truncate_limit: 100
 set max_parallel_workers_per_gather = 2
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET max_parallel_workers_per_gather TO 2"
-== 326
+== 335
 -- truncate_limit: 100
 -- create a view as we otherwise have to repeat this query a few times.
 create view v_pagg_test AS
@@ -3173,7 +3261,7 @@ FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: ViewStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE VIEW v_pagg_test AS SELECT y, min(t) AS tmin, max(t) AS tmax, count(DISTINCT t) AS tndisti..."
-== 327
+== 336
 -- truncate_limit: 100
 -- Ensure results are correct.
 select * from v_pagg_test order by y
@@ -3181,7 +3269,7 @@ select * from v_pagg_test order by y
 TABLE: name="v_pagg_test" schema="" table="v_pagg_test" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM v_pagg_test ORDER BY y"
-== 328
+== 337
 -- truncate_limit: 100
 -- Ensure parallel aggregation is actually being used.
 explain (costs off) select * from v_pagg_test order by y
@@ -3190,28 +3278,28 @@ TABLE: name="v_pagg_test" schema="" table="v_pagg_test" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM v_pagg_test ORDER BY y"
-== 329
+== 338
 -- truncate_limit: 100
 -- Ensure results are the same without parallel aggregation.
 set max_parallel_workers_per_gather = 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET max_parallel_workers_per_gather TO 0"
-== 330
+== 339
 -- truncate_limit: 100
 select * from v_pagg_test order by y
 --
 TABLE: name="v_pagg_test" schema="" table="v_pagg_test" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM v_pagg_test ORDER BY y"
-== 331
+== 340
 -- truncate_limit: 100
 -- Check that we don't fail on anonymous record types.
 set max_parallel_workers_per_gather = 2
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET max_parallel_workers_per_gather TO 2"
-== 332
+== 341
 -- truncate_limit: 100
 explain (costs off)
 select array_dims(array_agg(s)) from (select * from pagg_test) s
@@ -3222,7 +3310,7 @@ FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT array_dims(array_agg(s)) FROM (SELECT * FROM pagg_test) s"
-== 333
+== 342
 -- truncate_limit: 100
 select array_dims(array_agg(s)) from (select * from pagg_test) s
 --
@@ -3231,57 +3319,57 @@ FUNCTION: name="array_dims" function="array_dims" schema="" ctx=Call
 FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT array_dims(array_agg(s)) FROM (SELECT * FROM pagg_test) s"
-== 334
+== 343
 -- truncate_limit: 100
 -- Clean up
 reset max_parallel_workers_per_gather
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET max_parallel_workers_per_gather"
-== 335
+== 344
 -- truncate_limit: 100
 reset bytea_output
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET bytea_output"
-== 336
+== 345
 -- truncate_limit: 100
 reset min_parallel_table_scan_size
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET min_parallel_table_scan_size"
-== 337
+== 346
 -- truncate_limit: 100
 reset parallel_leader_participation
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET parallel_leader_participation"
-== 338
+== 347
 -- truncate_limit: 100
 reset parallel_tuple_cost
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET parallel_tuple_cost"
-== 339
+== 348
 -- truncate_limit: 100
 reset parallel_setup_cost
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET parallel_setup_cost"
-== 340
+== 349
 -- truncate_limit: 100
 drop view v_pagg_test
 --
 STMT: DropStmt
 TRUNCATED: "DROP VIEW v_pagg_test"
-== 341
+== 350
 -- truncate_limit: 100
 drop table pagg_test
 --
 TABLE: name="pagg_test" schema="" table="pagg_test" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE pagg_test"
-== 342
+== 351
 -- truncate_limit: 100
 -- FILTER tests
 
@@ -3291,7 +3379,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT min(unique1) FILTER (WHERE unique1 > 100) FROM tenk1"
-== 343
+== 352
 -- truncate_limit: 100
 select sum(1/ten) filter (where ten > 0) from tenk1
 --
@@ -3299,7 +3387,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT sum(1 / ten) FILTER (WHERE ten > 0) FROM tenk1"
-== 344
+== 353
 -- truncate_limit: 100
 select ten, sum(distinct four) filter (where four::text ~ '123') from onek a
 group by ten
@@ -3309,7 +3397,7 @@ ALIAS: "a"="onek"
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ten, sum(DISTINCT four) FILTER (WHERE four::text ~ '123') FROM onek a GROUP BY ten"
-== 345
+== 354
 -- truncate_limit: 100
 select ten, sum(distinct four) filter (where four > 10) from onek a
 group by ten
@@ -3326,7 +3414,7 @@ FILTER: schema="" table="a" column="four"
 FILTER: schema="" table="b" column="four"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM onek a GROUP BY ten HAVING EXISTS (SELECT 1 FROM onek b WHERE ...)"
-== 346
+== 355
 -- truncate_limit: 100
 select max(foo COLLATE "C") filter (where (bar collate "POSIX") > '0')
 from (values ('a', 'b')) AS v(foo,bar)
@@ -3334,14 +3422,14 @@ from (values ('a', 'b')) AS v(foo,bar)
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT max(foo COLLATE \"C\") FILTER (WHERE bar COLLATE \"POSIX\" > '0') FROM (VALUES (...)) v(foo, bar)"
-== 347
+== 356
 -- truncate_limit: 100
 select any_value(v) filter (where v > 2) from (values (1), (2), (3)) as v (v)
 --
 FUNCTION: name="any_value" function="any_value" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT any_value(v) FILTER (WHERE v > 2) FROM (VALUES (1), (2), (3)) v(v)"
-== 348
+== 357
 -- truncate_limit: 100
 -- outer reference in FILTER (PostgreSQL extension)
 select (select count(*)
@@ -3351,7 +3439,7 @@ from (values (2),(3)) t1(outer_c)
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT (SELECT count(*) FROM (VALUES (1)) t0(inner_c)) FROM (VALUES (2), (3)) t1(outer_c)"
-== 349
+== 358
 -- truncate_limit: 100
 -- inner query is aggregation query
 select (select count(*) filter (where outer_c <> 0)
@@ -3361,7 +3449,7 @@ from (values (2),(3)) t1(outer_c)
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT (SELECT ... FROM (VALUES (1)) t0(inner_c)) FROM (VALUES (2), (3)) t1(outer_c)"
-== 350
+== 359
 -- truncate_limit: 100
 -- outer query is aggregation query
 select (select count(inner_c) filter (where outer_c <> 0)
@@ -3371,7 +3459,7 @@ from (values (2),(3)) t1(outer_c)
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT (SELECT ... FROM (VALUES (1)) t0(inner_c)) FROM (VALUES (2), (3)) t1(outer_c)"
-== 351
+== 360
 -- truncate_limit: 100
 -- inner query is aggregation query
 select
@@ -3388,7 +3476,7 @@ FILTER: schema="" table="i" column="unique1"
 FILTER: schema="" table="o" column="unique1"
 STMT: SelectStmt
 TRUNCATED: "SELECT (SELECT max((SELECT ... FROM tenk1 i WHERE ...)) FILTER (WHERE o.unique1 < 10)) FROM tenk1 o"
-== 352
+== 361
 -- truncate_limit: 100
 -- outer query is aggregation query
 
@@ -3402,7 +3490,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FILTER: schema="" table="" column="unique1"
 STMT: SelectStmt
 TRUNCATED: "SELECT sum(unique1) FILTER (WHERE unique1 IN (SELECT unique1 FROM onek WHERE ...)) FROM tenk1"
-== 353
+== 362
 -- truncate_limit: 100
 -- exercise lots of aggregate parts with FILTER
 select aggfns(distinct a,b,c order by a,c using ~<~,b) filter (where a > 1)
@@ -3413,7 +3501,7 @@ FUNCTION: name="aggfns" function="aggfns" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(a, b, c), generate_series(1, 2) i"
-== 354
+== 363
 -- truncate_limit: 100
 -- check handling of bare boolean Var in FILTER
 select max(0) filter (where b1) from bool_test
@@ -3422,7 +3510,7 @@ TABLE: name="bool_test" schema="" table="bool_test" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT max(0) FILTER (WHERE b1) FROM bool_test"
-== 355
+== 364
 -- truncate_limit: 100
 select (select max(0) filter (where b1)) from bool_test
 --
@@ -3430,7 +3518,7 @@ TABLE: name="bool_test" schema="" table="bool_test" ctx=Select
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT (SELECT max(0) FILTER (WHERE b1)) FROM bool_test"
-== 356
+== 365
 -- truncate_limit: 100
 -- check for correct detection of nested-aggregate errors in FILTER
 select max(unique1) filter (where sum(ten) > 0) from tenk1
@@ -3440,7 +3528,7 @@ FUNCTION: name="max" function="max" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT max(unique1) FILTER (WHERE sum(ten) > 0) FROM tenk1"
-== 357
+== 366
 -- truncate_limit: 100
 select (select max(unique1) filter (where sum(ten) > 0) from int8_tbl) from tenk1
 --
@@ -3450,7 +3538,7 @@ FUNCTION: name="max" function="max" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT (SELECT max(unique1) FILTER (WHERE sum(ten) > 0) FROM int8_tbl) FROM tenk1"
-== 358
+== 367
 -- truncate_limit: 100
 select max(unique1) filter (where bool_or(ten > 0)) from tenk1
 --
@@ -3459,7 +3547,7 @@ FUNCTION: name="max" function="max" schema="" ctx=Call
 FUNCTION: name="bool_or" function="bool_or" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT max(unique1) FILTER (WHERE bool_or(ten > 0)) FROM tenk1"
-== 359
+== 368
 -- truncate_limit: 100
 select (select max(unique1) filter (where bool_or(ten > 0)) from int8_tbl) from tenk1
 --
@@ -3469,7 +3557,7 @@ FUNCTION: name="max" function="max" schema="" ctx=Call
 FUNCTION: name="bool_or" function="bool_or" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT (SELECT max(unique1) FILTER (WHERE bool_or(ten > 0)) FROM int8_tbl) FROM tenk1"
-== 360
+== 369
 -- truncate_limit: 100
 -- ordered-set aggregates
 
@@ -3482,7 +3570,7 @@ FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM generate_series(1, 5) x, (VALUES (...)) v(p) GROUP BY p ORDER BY p"
-== 361
+== 370
 -- truncate_limit: 100
 select p, percentile_cont(p order by p) within group (order by x)  -- error
 from generate_series(1,5) x,
@@ -3493,7 +3581,7 @@ ERROR: cannot use multiple ORDER BY clauses with WITHIN GROUP
 CURSORPOS: 41
 FILENAME: gram.y
 FUNCNAME: base_yyparse
-== 362
+== 371
 -- truncate_limit: 100
 select p, sum() within group (order by x::float8)  -- error
 from generate_series(1,5) x,
@@ -3504,7 +3592,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM generate_series(1, 5) x, (VALUES (...)) v(p) GROUP BY p ORDER BY p"
-== 363
+== 372
 -- truncate_limit: 100
 select p, percentile_cont(p,p)  -- error
 from generate_series(1,5) x,
@@ -3515,7 +3603,7 @@ FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM generate_series(1, 5) x, (VALUES (...)) v(p) GROUP BY p ORDER BY p"
-== 364
+== 373
 -- truncate_limit: 100
 select percentile_cont(0.5) within group (order by b) from aggtest
 --
@@ -3523,7 +3611,7 @@ TABLE: name="aggtest" schema="" table="aggtest" ctx=Select
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY b) FROM aggtest"
-== 365
+== 374
 -- truncate_limit: 100
 select percentile_cont(0.5) within group (order by b), sum(b) from aggtest
 --
@@ -3532,7 +3620,7 @@ FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY b), sum(b) FROM aggtest"
-== 366
+== 375
 -- truncate_limit: 100
 select percentile_cont(0.5) within group (order by thousand) from tenk1
 --
@@ -3540,7 +3628,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY thousand) FROM tenk1"
-== 367
+== 376
 -- truncate_limit: 100
 select percentile_disc(0.5) within group (order by thousand) from tenk1
 --
@@ -3548,7 +3636,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY thousand) FROM tenk1"
-== 368
+== 377
 -- truncate_limit: 100
 select rank(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
@@ -3556,7 +3644,7 @@ from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT rank(3) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (1), (2), (2), (3), (3), (4)) v(x)"
-== 369
+== 378
 -- truncate_limit: 100
 select cume_dist(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
@@ -3564,7 +3652,7 @@ from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 FUNCTION: name="cume_dist" function="cume_dist" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT cume_dist(3) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (1), (2), (2), (3), (3), (4)) v(x)"
-== 370
+== 379
 -- truncate_limit: 100
 select percent_rank(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4),(5)) v(x)
@@ -3572,7 +3660,7 @@ from (values (1),(1),(2),(2),(3),(3),(4),(5)) v(x)
 FUNCTION: name="percent_rank" function="percent_rank" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT percent_rank(3) WITHIN GROUP (ORDER BY x) FROM (VALUES (...)) v(x)"
-== 371
+== 380
 -- truncate_limit: 100
 select dense_rank(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
@@ -3580,7 +3668,7 @@ from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 FUNCTION: name="dense_rank" function="dense_rank" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT dense_rank(3) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (1), (2), (2), (3), (3), (4)) v(x)"
-== 372
+== 381
 -- truncate_limit: 100
 select percentile_disc(array[0,0.1,0.25,0.5,0.75,0.9,1]) within group (order by thousand)
 from tenk1
@@ -3589,7 +3677,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM tenk1"
-== 373
+== 382
 -- truncate_limit: 100
 select percentile_cont(array[0,0.25,0.5,0.75,1]) within group (order by thousand)
 from tenk1
@@ -3598,7 +3686,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT percentile_cont(ARRAY[0, 0.25, 0.5, 0.75, 1]) WITHIN GROUP (ORDER BY thousand) FROM tenk1"
-== 374
+== 383
 -- truncate_limit: 100
 select percentile_disc(array[[null,1,0.5],[0.75,0.25,null]]) within group (order by thousand)
 from tenk1
@@ -3607,7 +3695,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM tenk1"
-== 375
+== 384
 -- truncate_limit: 100
 select percentile_cont(array[0,1,0.25,0.75,0.5,1,0.3,0.32,0.35,0.38,0.4]) within group (order by x)
 from generate_series(1,6) x
@@ -3616,7 +3704,7 @@ FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM generate_series(1, 6) x"
-== 376
+== 385
 -- truncate_limit: 100
 select ten, mode() within group (order by string4) from tenk1 group by ten
 --
@@ -3624,7 +3712,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="mode" function="mode" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ten, mode() WITHIN GROUP (ORDER BY string4) FROM tenk1 GROUP BY ten"
-== 377
+== 386
 -- truncate_limit: 100
 select percentile_disc(array[0.25,0.5,0.75]) within group (order by x)
 from unnest('{fred,jim,fred,jack,jill,fred,jill,jim,jim,sheila,jim,sheila}'::text[]) u(x)
@@ -3633,7 +3721,7 @@ FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 FUNCTION: name="unnest" function="unnest" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM unnest('{fred,jim,fred,jack,jill,fred,jill,jim,jim,sheila,jim,sheila}'::text[]) u(x)"
-== 378
+== 387
 -- truncate_limit: 100
 -- check collation propagates up in suitable cases:
 select pg_collation_for(percentile_disc(1) within group (order by x collate "POSIX"))
@@ -3643,7 +3731,7 @@ FUNCTION: name="pg_collation_for" function="pg_collation_for" schema="" ctx=Call
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(x)"
-== 379
+== 388
 -- truncate_limit: 100
 -- ordered-set aggs created with CREATE AGGREGATE
 select test_rank(3) within group (order by x)
@@ -3652,7 +3740,7 @@ from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 FUNCTION: name="test_rank" function="test_rank" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT test_rank(3) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (1), (2), (2), (3), (3), (4)) v(x)"
-== 380
+== 389
 -- truncate_limit: 100
 select test_percentile_disc(0.5) within group (order by thousand) from tenk1
 --
@@ -3660,7 +3748,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="test_percentile_disc" function="test_percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT test_percentile_disc(0.5) WITHIN GROUP (ORDER BY thousand) FROM tenk1"
-== 381
+== 390
 -- truncate_limit: 100
 -- ordered-set aggs can't use ungrouped vars in direct args:
 select rank(x) within group (order by x) from generate_series(1,5) x
@@ -3669,7 +3757,7 @@ FUNCTION: name="rank" function="rank" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT rank(x) WITHIN GROUP (ORDER BY x) FROM generate_series(1, 5) x"
-== 382
+== 391
 -- truncate_limit: 100
 -- outer-level agg can't use a grouped arg of a lower level, either:
 select array(select percentile_disc(a) within group (order by x)
@@ -3680,7 +3768,7 @@ FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ARRAY(SELECT ... FROM (VALUES (...)) v(a) GROUP BY a) FROM generate_series(1, 5) g(x)"
-== 383
+== 392
 -- truncate_limit: 100
 -- agg in the direct args is a grouping violation, too:
 select rank(sum(x)) within group (order by x) from generate_series(1,5) x
@@ -3690,7 +3778,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT rank(sum(x)) WITHIN GROUP (ORDER BY x) FROM generate_series(1, 5) x"
-== 384
+== 393
 -- truncate_limit: 100
 -- hypothetical-set type unification and argument-count failures:
 select rank(3) within group (order by x) from (values ('fred'),('jim')) v(x)
@@ -3698,7 +3786,7 @@ select rank(3) within group (order by x) from (values ('fred'),('jim')) v(x)
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT rank(3) WITHIN GROUP (ORDER BY x) FROM (VALUES ('fred'), ('jim')) v(x)"
-== 385
+== 394
 -- truncate_limit: 100
 select rank(3) within group (order by stringu1,stringu2) from tenk1
 --
@@ -3706,7 +3794,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT rank(3) WITHIN GROUP (ORDER BY stringu1, stringu2) FROM tenk1"
-== 386
+== 395
 -- truncate_limit: 100
 select rank('fred') within group (order by x) from generate_series(1,5) x
 --
@@ -3714,7 +3802,7 @@ FUNCTION: name="rank" function="rank" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT rank('fred') WITHIN GROUP (ORDER BY x) FROM generate_series(1, 5) x"
-== 387
+== 396
 -- truncate_limit: 100
 select rank('adam'::text collate "C") within group (order by x collate "POSIX")
   from (values ('fred'),('jim')) v(x)
@@ -3722,7 +3810,7 @@ select rank('adam'::text collate "C") within group (order by x collate "POSIX")
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(x)"
-== 388
+== 397
 -- truncate_limit: 100
 -- hypothetical-set type unification successes:
 select rank('adam'::varchar) within group (order by x) from (values ('fred'),('jim')) v(x)
@@ -3730,7 +3818,7 @@ select rank('adam'::varchar) within group (order by x) from (values ('fred'),('j
 FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT rank('adam'::varchar) WITHIN GROUP (ORDER BY x) FROM (VALUES ('fred'), ('jim')) v(x)"
-== 389
+== 398
 -- truncate_limit: 100
 select rank('3') within group (order by x) from generate_series(1,5) x
 --
@@ -3738,7 +3826,7 @@ FUNCTION: name="rank" function="rank" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT rank('3') WITHIN GROUP (ORDER BY x) FROM generate_series(1, 5) x"
-== 390
+== 399
 -- truncate_limit: 100
 -- divide by zero check
 select percent_rank(0) within group (order by x) from generate_series(1,0) x
@@ -3747,7 +3835,7 @@ FUNCTION: name="percent_rank" function="percent_rank" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT percent_rank(0) WITHIN GROUP (ORDER BY x) FROM generate_series(1, 0) x"
-== 391
+== 400
 -- truncate_limit: 100
 -- deparse and multiple features:
 create view aggordview1 as
@@ -3766,27 +3854,27 @@ FUNCTION: name="rank" function="rank" schema="" ctx=Call
 STMT: ViewStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE VIEW aggordview1 AS SELECT ten, percentile_disc(0.5) WITHIN GROUP (ORDER BY thousand) AS p..."
-== 392
+== 401
 -- truncate_limit: 100
 select pg_get_viewdef('aggordview1')
 --
 FUNCTION: name="pg_get_viewdef" function="pg_get_viewdef" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT pg_get_viewdef('aggordview1')"
-== 393
+== 402
 -- truncate_limit: 100
 select * from aggordview1 order by ten
 --
 TABLE: name="aggordview1" schema="" table="aggordview1" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM aggordview1 ORDER BY ten"
-== 394
+== 403
 -- truncate_limit: 100
 drop view aggordview1
 --
 STMT: DropStmt
 TRUNCATED: "DROP VIEW aggordview1"
-== 395
+== 404
 -- truncate_limit: 100
 -- variadic aggregates
 select least_agg(q1,q2) from int8_tbl
@@ -3795,7 +3883,7 @@ TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 FUNCTION: name="least_agg" function="least_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT least_agg(q1, q2) FROM int8_tbl"
-== 396
+== 405
 -- truncate_limit: 100
 select least_agg(variadic array[q1,q2]) from int8_tbl
 --
@@ -3803,7 +3891,7 @@ TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 FUNCTION: name="least_agg" function="least_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT least_agg(VARIADIC ARRAY[q1, q2]) FROM int8_tbl"
-== 397
+== 406
 -- truncate_limit: 100
 select cleast_agg(q1,q2) from int8_tbl
 --
@@ -3811,7 +3899,7 @@ TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 FUNCTION: name="cleast_agg" function="cleast_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT cleast_agg(q1, q2) FROM int8_tbl"
-== 398
+== 407
 -- truncate_limit: 100
 select cleast_agg(4.5,f1) from int4_tbl
 --
@@ -3819,7 +3907,7 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 FUNCTION: name="cleast_agg" function="cleast_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT cleast_agg(4.5, f1) FROM int4_tbl"
-== 399
+== 408
 -- truncate_limit: 100
 select cleast_agg(variadic array[4.5,f1]) from int4_tbl
 --
@@ -3827,7 +3915,7 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 FUNCTION: name="cleast_agg" function="cleast_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT cleast_agg(VARIADIC ARRAY[4.5, f1]) FROM int4_tbl"
-== 400
+== 409
 -- truncate_limit: 100
 select pg_typeof(cleast_agg(variadic array[4.5,f1])) from int4_tbl
 --
@@ -3836,20 +3924,20 @@ FUNCTION: name="pg_typeof" function="pg_typeof" schema="" ctx=Call
 FUNCTION: name="cleast_agg" function="cleast_agg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT pg_typeof(cleast_agg(VARIADIC ARRAY[4.5, f1])) FROM int4_tbl"
-== 401
+== 410
 -- truncate_limit: 100
 -- test aggregates with common transition functions share the same states
 begin work
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 402
+== 411
 -- truncate_limit: 100
 create type avg_state as (total bigint, count bigint)
 --
 STMT: CompositeTypeStmt
 TRUNCATED: "CREATE TYPE avg_state AS (total bigint, count bigint)"
-== 403
+== 412
 -- truncate_limit: 100
 create or replace function avg_transfn(state avg_state, n int) returns avg_state as
 $$
@@ -3876,7 +3964,7 @@ $$ language plpgsql
 FUNCTION: name="avg_transfn" function="avg_transfn" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE OR REPLACE FUNCTION avg_transfn(state avg_state, n int) RETURNS avg_state AS $$\ndeclare ne..."
-== 404
+== 413
 -- truncate_limit: 100
 create function avg_finalfn(state avg_state) returns int4 as
 $$
@@ -3892,7 +3980,7 @@ $$ language plpgsql
 FUNCTION: name="avg_finalfn" function="avg_finalfn" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION avg_finalfn(state avg_state) RETURNS int4 AS $$\nbegin\n\tif state is null then\n\t\tre..."
-== 405
+== 414
 -- truncate_limit: 100
 create function sum_finalfn(state avg_state) returns int4 as
 $$
@@ -3908,7 +3996,7 @@ $$ language plpgsql
 FUNCTION: name="sum_finalfn" function="sum_finalfn" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION sum_finalfn(state avg_state) RETURNS int4 AS $$\nbegin\n\tif state is null then\n\t\tre..."
-== 406
+== 415
 -- truncate_limit: 100
 create aggregate my_avg(int4)
 (
@@ -3919,7 +4007,7 @@ create aggregate my_avg(int4)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE my_avg (int4) (stype = avg_state, sfunc = avg_transfn, finalfunc = avg_finalfn)"
-== 407
+== 416
 -- truncate_limit: 100
 create aggregate my_sum(int4)
 (
@@ -3930,7 +4018,7 @@ create aggregate my_sum(int4)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE my_sum (int4) (stype = avg_state, sfunc = avg_transfn, finalfunc = sum_finalfn)"
-== 408
+== 417
 -- truncate_limit: 100
 -- aggregate state should be shared as aggs are the same.
 select my_avg(one),my_avg(one) from (values(1),(3)) t(one)
@@ -3939,7 +4027,7 @@ FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT my_avg(one), my_avg(one) FROM (VALUES (1), (3)) t(one)"
-== 409
+== 418
 -- truncate_limit: 100
 -- aggregate state should be shared as transfn is the same for both aggs.
 select my_avg(one),my_sum(one) from (values(1),(3)) t(one)
@@ -3948,7 +4036,7 @@ FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT my_avg(one), my_sum(one) FROM (VALUES (1), (3)) t(one)"
-== 410
+== 419
 -- truncate_limit: 100
 -- same as previous one, but with DISTINCT, which requires sorting the input.
 select my_avg(distinct one),my_sum(distinct one) from (values(1),(3),(1)) t(one)
@@ -3957,7 +4045,7 @@ FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT my_avg(DISTINCT one), my_sum(DISTINCT one) FROM (VALUES (1), (3), (1)) t(one)"
-== 411
+== 420
 -- truncate_limit: 100
 -- shouldn't share states due to the distinctness not matching.
 select my_avg(distinct one),my_sum(one) from (values(1),(3)) t(one)
@@ -3966,7 +4054,7 @@ FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT my_avg(DISTINCT one), my_sum(one) FROM (VALUES (1), (3)) t(one)"
-== 412
+== 421
 -- truncate_limit: 100
 -- shouldn't share states due to the filter clause not matching.
 select my_avg(one) filter (where one > 1),my_sum(one) from (values(1),(3)) t(one)
@@ -3975,7 +4063,7 @@ FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT my_avg(one) FILTER (WHERE one > 1), my_sum(one) FROM (VALUES (1), (3)) t(one)"
-== 413
+== 422
 -- truncate_limit: 100
 -- this should not share the state due to different input columns.
 select my_avg(one),my_sum(two) from (values(1,2),(3,4)) t(one,two)
@@ -3984,7 +4072,7 @@ FUNCTION: name="my_avg" function="my_avg" schema="" ctx=Call
 FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT my_avg(one), my_sum(two) FROM (VALUES (1, 2), (3, 4)) t(one, two)"
-== 414
+== 423
 -- truncate_limit: 100
 -- exercise cases where OSAs share state
 select
@@ -3996,7 +4084,7 @@ FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(a)"
-== 415
+== 424
 -- truncate_limit: 100
 select
   percentile_cont(0.25) within group (order by a),
@@ -4007,7 +4095,7 @@ FUNCTION: name="percentile_cont" function="percentile_cont" schema="" ctx=Call
 FUNCTION: name="percentile_disc" function="percentile_disc" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(a)"
-== 416
+== 425
 -- truncate_limit: 100
 -- these can't share state currently
 select
@@ -4019,7 +4107,7 @@ FUNCTION: name="rank" function="rank" schema="" ctx=Call
 FUNCTION: name="dense_rank" function="dense_rank" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(a)"
-== 417
+== 426
 -- truncate_limit: 100
 -- test that aggs with the same sfunc and initcond share the same agg state
 create aggregate my_sum_init(int4)
@@ -4032,7 +4120,7 @@ create aggregate my_sum_init(int4)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE my_sum_init (int4) (stype = avg_state, sfunc = avg_transfn, finalfunc = sum_fina..."
-== 418
+== 427
 -- truncate_limit: 100
 create aggregate my_avg_init(int4)
 (
@@ -4044,7 +4132,7 @@ create aggregate my_avg_init(int4)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE my_avg_init (int4) (stype = avg_state, sfunc = avg_transfn, finalfunc = avg_fina..."
-== 419
+== 428
 -- truncate_limit: 100
 create aggregate my_avg_init2(int4)
 (
@@ -4056,7 +4144,7 @@ create aggregate my_avg_init2(int4)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE my_avg_init2 (int4) (stype = avg_state, sfunc = avg_transfn, finalfunc = avg_fin..."
-== 420
+== 429
 -- truncate_limit: 100
 -- state should be shared if INITCONDs are matching
 select my_sum_init(one),my_avg_init(one) from (values(1),(3)) t(one)
@@ -4065,7 +4153,7 @@ FUNCTION: name="my_sum_init" function="my_sum_init" schema="" ctx=Call
 FUNCTION: name="my_avg_init" function="my_avg_init" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT my_sum_init(one), my_avg_init(one) FROM (VALUES (1), (3)) t(one)"
-== 421
+== 430
 -- truncate_limit: 100
 -- Varying INITCONDs should cause the states not to be shared.
 select my_sum_init(one),my_avg_init2(one) from (values(1),(3)) t(one)
@@ -4074,13 +4162,13 @@ FUNCTION: name="my_sum_init" function="my_sum_init" schema="" ctx=Call
 FUNCTION: name="my_avg_init2" function="my_avg_init2" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT my_sum_init(one), my_avg_init2(one) FROM (VALUES (1), (3)) t(one)"
-== 422
+== 431
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 423
+== 432
 -- truncate_limit: 100
 -- test aggregate state sharing to ensure it works if one aggregate has a
 -- finalfn and the other one has none.
@@ -4088,7 +4176,7 @@ begin work
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 424
+== 433
 -- truncate_limit: 100
 create or replace function sum_transfn(state int4, n int4) returns int4 as
 $$
@@ -4113,7 +4201,7 @@ $$ language plpgsql
 FUNCTION: name="sum_transfn" function="sum_transfn" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE OR REPLACE FUNCTION sum_transfn(state int4, n int4) RETURNS int4 AS $$\ndeclare new_state i..."
-== 425
+== 434
 -- truncate_limit: 100
 create function halfsum_finalfn(state int4) returns int4 as
 $$
@@ -4129,7 +4217,7 @@ $$ language plpgsql
 FUNCTION: name="halfsum_finalfn" function="halfsum_finalfn" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION halfsum_finalfn(state int4) RETURNS int4 AS $$\nbegin\n\tif state is null then\n\t\tret..."
-== 426
+== 435
 -- truncate_limit: 100
 create aggregate my_sum(int4)
 (
@@ -4139,7 +4227,7 @@ create aggregate my_sum(int4)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE my_sum (int4) (stype = int4, sfunc = sum_transfn)"
-== 427
+== 436
 -- truncate_limit: 100
 create aggregate my_half_sum(int4)
 (
@@ -4150,7 +4238,7 @@ create aggregate my_half_sum(int4)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE my_half_sum (int4) (stype = int4, sfunc = sum_transfn, finalfunc = halfsum_finalfn)"
-== 428
+== 437
 -- truncate_limit: 100
 -- Agg state should be shared even though my_sum has no finalfn
 select my_sum(one),my_half_sum(one) from (values(1),(2),(3),(4)) t(one)
@@ -4159,13 +4247,13 @@ FUNCTION: name="my_sum" function="my_sum" schema="" ctx=Call
 FUNCTION: name="my_half_sum" function="my_half_sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT my_sum(one), my_half_sum(one) FROM (VALUES (1), (2), (3), (4)) t(one)"
-== 429
+== 438
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 430
+== 439
 -- truncate_limit: 100
 -- test that the aggregate transition logic correctly handles
 -- transition / combine functions returning NULL
@@ -4175,7 +4263,7 @@ BEGIN
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 431
+== 440
 -- truncate_limit: 100
 CREATE FUNCTION balkifnull(int8, int4)
 RETURNS int8
@@ -4191,7 +4279,7 @@ END$$
 FUNCTION: name="balkifnull" function="balkifnull" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION balkifnull(int8, int4) RETURNS int8 RETURNS NULL ON NULL INPUT LANGUAGE plpgsql A..."
-== 432
+== 441
 -- truncate_limit: 100
 CREATE AGGREGATE balk(int4)
 (
@@ -4203,7 +4291,7 @@ CREATE AGGREGATE balk(int4)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE balk (int4) (sfunc = balkifnull(int8, int4), stype = int8, parallel = safe, init..."
-== 433
+== 442
 -- truncate_limit: 100
 SELECT balk(hundred) FROM tenk1
 --
@@ -4211,13 +4299,13 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="balk" function="balk" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT balk(hundred) FROM tenk1"
-== 434
+== 443
 -- truncate_limit: 100
 ROLLBACK
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 435
+== 444
 -- truncate_limit: 100
 -- GROUP BY optimization by reordering GROUP BY clauses
 CREATE TABLE btg AS SELECT
@@ -4231,34 +4319,34 @@ TABLE: name="btg" schema="" table="btg" ctx=DDL
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
-TRUNCATED: "CREATE TABLE btg AS SELECT i % 10 AS x, i % 10 AS y, 'abc' || (i % 10) AS z, i AS w FROM generate..."
-== 436
+TRUNCATED: "CREATE TABLE btg AS SELECT i % 10 AS x, i % 10 AS y, 'abc' || i % 10 AS z, i AS w FROM generate_s..."
+== 445
 -- truncate_limit: 100
 CREATE INDEX btg_x_y_idx ON btg(x, y)
 --
 TABLE: name="btg" schema="" table="btg" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE INDEX btg_x_y_idx ON btg USING btree (x, y)"
-== 437
+== 446
 -- truncate_limit: 100
 ANALYZE btg
 --
 TABLE: name="btg" schema="" table="btg" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE btg"
-== 438
+== 447
 -- truncate_limit: 100
 SET enable_hashagg = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_hashagg TO OFF"
-== 439
+== 448
 -- truncate_limit: 100
 SET enable_seqscan = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_seqscan TO OFF"
-== 440
+== 449
 -- truncate_limit: 100
 -- Utilize the ordering of index scan to avoid a Sort operation
 EXPLAIN (COSTS OFF)
@@ -4269,7 +4357,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM btg GROUP BY y, x"
-== 441
+== 450
 -- truncate_limit: 100
 -- Engage incremental sort
 EXPLAIN (COSTS OFF)
@@ -4280,7 +4368,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM btg GROUP BY z, y, w, x"
-== 442
+== 451
 -- truncate_limit: 100
 -- Utilize the ordering of subquery scan to avoid a Sort operation
 EXPLAIN (COSTS OFF) SELECT count(*)
@@ -4292,20 +4380,20 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM (SELECT * FROM btg ORDER BY x, y, w, z) q1 GROUP BY w, x..."
-== 443
+== 452
 -- truncate_limit: 100
 -- Utilize the ordering of merge join to avoid a Sort operation
 SET enable_hashjoin = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_hashjoin TO OFF"
-== 444
+== 453
 -- truncate_limit: 100
 SET enable_nestloop = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_nestloop TO OFF"
-== 445
+== 454
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT count(*)
@@ -4320,19 +4408,19 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM btg t1 JOIN btg t2 ON t1.w = t2.w AND t1.x = t2.x AND t1..."
-== 446
+== 455
 -- truncate_limit: 100
 RESET enable_nestloop
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_nestloop"
-== 447
+== 456
 -- truncate_limit: 100
 RESET enable_hashjoin
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_hashjoin"
-== 448
+== 457
 -- truncate_limit: 100
 -- Should work with and without GROUP-BY optimization
 EXPLAIN (COSTS OFF)
@@ -4343,7 +4431,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM btg GROUP BY w, x, z, y ORDER BY y, x, z, w"
-== 449
+== 458
 -- truncate_limit: 100
 -- Utilize incremental sort to make the ORDER BY rule a bit cheaper
 EXPLAIN (COSTS OFF)
@@ -4354,7 +4442,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM btg GROUP BY w, x, y, z ORDER BY x * x, z"
-== 450
+== 459
 -- truncate_limit: 100
 -- Test the case where the number of incoming subtree path keys is more than
 -- the number of grouping keys.
@@ -4363,7 +4451,7 @@ CREATE INDEX btg_y_x_w_idx ON btg(y, x, w)
 TABLE: name="btg" schema="" table="btg" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE INDEX btg_y_x_w_idx ON btg USING btree (y, x, w)"
-== 451
+== 460
 -- truncate_limit: 100
 EXPLAIN (VERBOSE, COSTS OFF)
 SELECT y, x, array_agg(distinct w)
@@ -4375,7 +4463,7 @@ FILTER: schema="" table="" column="y"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT y, x, array_agg(DISTINCT w) FROM btg WHERE y < 0 GROUP BY x, y"
-== 452
+== 461
 -- truncate_limit: 100
 -- Ensure that we do not select the aggregate pathkeys instead of the grouping
 -- pathkeys
@@ -4392,26 +4480,26 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE group_agg_pk AS SELECT i % 10 AS x, i % 2 AS y, i % 2 AS z, 2 AS w, i % 10 AS f FROM..."
-== 453
+== 462
 -- truncate_limit: 100
 ANALYZE group_agg_pk
 --
 TABLE: name="group_agg_pk" schema="" table="group_agg_pk" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE group_agg_pk"
-== 454
+== 463
 -- truncate_limit: 100
 SET enable_nestloop = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_nestloop TO OFF"
-== 455
+== 464
 -- truncate_limit: 100
 SET enable_hashjoin = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_hashjoin TO OFF"
-== 456
+== 465
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT avg(c1.f ORDER BY c1.x, c1.y)
@@ -4426,7 +4514,7 @@ FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT avg(c1.f ORDER BY c1.x, c1.y) FROM group_agg_pk c1 JOIN group_agg_pk c..."
-== 457
+== 466
 -- truncate_limit: 100
 SELECT avg(c1.f ORDER BY c1.x, c1.y)
 FROM group_agg_pk c1 JOIN group_agg_pk c2 ON c1.x = c2.x
@@ -4439,7 +4527,7 @@ ALIAS: "c2"="group_agg_pk"
 FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM group_agg_pk c1 JOIN group_agg_pk c2 ON c1.x = c2.x GROUP BY c1.w, c1.z"
-== 458
+== 467
 -- truncate_limit: 100
 -- Pathkeys, built in a subtree, can be used to optimize GROUP-BY clause
 -- ordering.  Also, here we check that it doesn't depend on the initial clause
@@ -4457,7 +4545,7 @@ ALIAS: "c2"="group_agg_pk"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT c1.y, c1.x FROM group_agg_pk c1 JOIN group_agg_pk c2 ON c1.x = c2.x GR..."
-== 459
+== 468
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT c1.y,c1.x FROM group_agg_pk c1
@@ -4472,26 +4560,26 @@ ALIAS: "c2"="group_agg_pk"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT c1.y, c1.x FROM group_agg_pk c1 JOIN group_agg_pk c2 ON c1.x = c2.x GR..."
-== 460
+== 469
 -- truncate_limit: 100
 RESET enable_nestloop
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_nestloop"
-== 461
+== 470
 -- truncate_limit: 100
 RESET enable_hashjoin
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_hashjoin"
-== 462
+== 471
 -- truncate_limit: 100
 DROP TABLE group_agg_pk
 --
 TABLE: name="group_agg_pk" schema="" table="group_agg_pk" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE group_agg_pk"
-== 463
+== 472
 -- truncate_limit: 100
 -- Test the case where the ordering of the scan matches the ordering within the
 -- aggregate but cannot be found in the group-by list
@@ -4500,14 +4588,14 @@ CREATE TABLE agg_sort_order (c1 int PRIMARY KEY, c2 int)
 TABLE: name="agg_sort_order" schema="" table="agg_sort_order" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE agg_sort_order (c1 int PRIMARY KEY, c2 int)"
-== 464
+== 473
 -- truncate_limit: 100
 CREATE UNIQUE INDEX agg_sort_order_c2_idx ON agg_sort_order(c2)
 --
 TABLE: name="agg_sort_order" schema="" table="agg_sort_order" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX agg_sort_order_c2_idx ON agg_sort_order USING btree (c2)"
-== 465
+== 474
 -- truncate_limit: 100
 INSERT INTO agg_sort_order SELECT i, i FROM generate_series(1,100)i
 --
@@ -4516,14 +4604,14 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO agg_sort_order SELECT i, i FROM generate_series(1, 100) i"
-== 466
+== 475
 -- truncate_limit: 100
 ANALYZE agg_sort_order
 --
 TABLE: name="agg_sort_order" schema="" table="agg_sort_order" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE agg_sort_order"
-== 467
+== 476
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT array_agg(c1 ORDER BY c2),c2
@@ -4535,33 +4623,33 @@ FILTER: schema="" table="" column="c2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT array_agg(c1 ORDER BY c2), c2 FROM agg_sort_order WHERE c2 < 100 GROUP..."
-== 468
+== 477
 -- truncate_limit: 100
 DROP TABLE agg_sort_order CASCADE
 --
 TABLE: name="agg_sort_order" schema="" table="agg_sort_order" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE agg_sort_order CASCADE"
-== 469
+== 478
 -- truncate_limit: 100
 DROP TABLE btg
 --
 TABLE: name="btg" schema="" table="btg" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE btg"
-== 470
+== 479
 -- truncate_limit: 100
 RESET enable_hashagg
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_hashagg"
-== 471
+== 480
 -- truncate_limit: 100
 RESET enable_seqscan
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_seqscan"
-== 472
+== 481
 -- truncate_limit: 100
 -- Secondly test the case of a parallel aggregate combiner function
 -- returning NULL. For that use normal transition function, but a
@@ -4570,7 +4658,7 @@ BEGIN
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 473
+== 482
 -- truncate_limit: 100
 CREATE FUNCTION balkifnull(int8, int8)
 RETURNS int8
@@ -4587,7 +4675,7 @@ END$$
 FUNCTION: name="balkifnull" function="balkifnull" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION balkifnull(int8, int8) RETURNS int8 PARALLEL safe RETURNS NULL ON NULL INPUT LANG..."
-== 474
+== 483
 -- truncate_limit: 100
 CREATE AGGREGATE balk(int4)
 (
@@ -4600,7 +4688,7 @@ CREATE AGGREGATE balk(int4)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE balk (int4) (sfunc = int4_sum(int8, int4), stype = int8, combinefunc = balkifnul..."
-== 475
+== 484
 -- truncate_limit: 100
 -- force use of parallelism
 ALTER TABLE tenk1 set (parallel_workers = 4)
@@ -4608,19 +4696,19 @@ ALTER TABLE tenk1 set (parallel_workers = 4)
 TABLE: name="tenk1" schema="" table="tenk1" ctx=DDL
 STMT: AlterTableStmt
 TRUNCATED: "ALTER TABLE tenk1 SET (parallel_workers=4)"
-== 476
+== 485
 -- truncate_limit: 100
 SET LOCAL parallel_setup_cost=0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET LOCAL parallel_setup_cost TO 0"
-== 477
+== 486
 -- truncate_limit: 100
 SET LOCAL max_parallel_workers_per_gather=4
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET LOCAL max_parallel_workers_per_gather TO 4"
-== 478
+== 487
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF) SELECT balk(hundred) FROM tenk1
 --
@@ -4629,7 +4717,7 @@ FUNCTION: name="balk" function="balk" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT balk(hundred) FROM tenk1"
-== 479
+== 488
 -- truncate_limit: 100
 SELECT balk(hundred) FROM tenk1
 --
@@ -4637,20 +4725,20 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FUNCTION: name="balk" function="balk" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT balk(hundred) FROM tenk1"
-== 480
+== 489
 -- truncate_limit: 100
 ROLLBACK
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 481
+== 490
 -- truncate_limit: 100
 -- test multiple usage of an aggregate whose finalfn returns a R/W datum
 BEGIN
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 482
+== 491
 -- truncate_limit: 100
 CREATE FUNCTION rwagg_sfunc(x anyarray, y anyarray) RETURNS anyarray
 LANGUAGE plpgsql IMMUTABLE AS $$
@@ -4662,7 +4750,7 @@ $$
 FUNCTION: name="rwagg_sfunc" function="rwagg_sfunc" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION rwagg_sfunc(x anyarray, y anyarray) RETURNS anyarray LANGUAGE plpgsql IMMUTABLE A..."
-== 483
+== 492
 -- truncate_limit: 100
 CREATE FUNCTION rwagg_finalfunc(x anyarray) RETURNS anyarray
 LANGUAGE plpgsql STRICT IMMUTABLE AS $$
@@ -4678,7 +4766,7 @@ $$
 FUNCTION: name="rwagg_finalfunc" function="rwagg_finalfunc" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION rwagg_finalfunc(x anyarray) RETURNS anyarray LANGUAGE plpgsql RETURNS NULL ON NUL..."
-== 484
+== 493
 -- truncate_limit: 100
 CREATE AGGREGATE rwagg(anyarray) (
     STYPE = anyarray,
@@ -4688,7 +4776,7 @@ CREATE AGGREGATE rwagg(anyarray) (
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE rwagg (anyarray) (stype = anyarray, sfunc = rwagg_sfunc, finalfunc = rwagg_final..."
-== 485
+== 494
 -- truncate_limit: 100
 CREATE FUNCTION eatarray(x real[]) RETURNS real[]
 LANGUAGE plpgsql STRICT IMMUTABLE AS $$
@@ -4701,7 +4789,7 @@ $$
 FUNCTION: name="eatarray" function="eatarray" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION eatarray(x real[]) RETURNS real[] LANGUAGE plpgsql RETURNS NULL ON NULL INPUT IMM..."
-== 486
+== 495
 -- truncate_limit: 100
 SELECT eatarray(rwagg(ARRAY[1.0::real])), eatarray(rwagg(ARRAY[1.0::real]))
 --
@@ -4711,56 +4799,56 @@ FUNCTION: name="eatarray" function="eatarray" schema="" ctx=Call
 FUNCTION: name="rwagg" function="rwagg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT eatarray(rwagg(ARRAY[(1.0)::real])), eatarray(rwagg(ARRAY[(1.0)::real]))"
-== 487
+== 496
 -- truncate_limit: 100
 ROLLBACK
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 488
+== 497
 -- truncate_limit: 100
 -- test coverage for aggregate combine/serial/deserial functions
 BEGIN
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 489
+== 498
 -- truncate_limit: 100
 SET parallel_setup_cost = 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET parallel_setup_cost TO 0"
-== 490
+== 499
 -- truncate_limit: 100
 SET parallel_tuple_cost = 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET parallel_tuple_cost TO 0"
-== 491
+== 500
 -- truncate_limit: 100
 SET min_parallel_table_scan_size = 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET min_parallel_table_scan_size TO 0"
-== 492
+== 501
 -- truncate_limit: 100
 SET max_parallel_workers_per_gather = 4
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET max_parallel_workers_per_gather TO 4"
-== 493
+== 502
 -- truncate_limit: 100
 SET parallel_leader_participation = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET parallel_leader_participation TO OFF"
-== 494
+== 503
 -- truncate_limit: 100
 SET enable_indexonlyscan = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_indexonlyscan TO OFF"
-== 495
+== 504
 -- truncate_limit: 100
 -- variance(int4) covers numeric_poly_combine
 -- sum(int8) covers int8_avg_combine
@@ -4782,7 +4870,7 @@ FUNCTION: name="regr_count" function="regr_count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF, VERBOSE) SELECT variance(unique1::int4), sum(unique1::int8), regr_count(uniqu..."
-== 496
+== 505
 -- truncate_limit: 100
 SELECT variance(unique1::int4), sum(unique1::int8), regr_count(unique1::float8, unique1::float8)
 FROM (SELECT * FROM tenk1
@@ -4799,7 +4887,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="regr_count" function="regr_count" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (((SELECT * FROM tenk1 UNION ALL SELECT * FROM tenk1) UNION ALL SELECT * FROM ten..."
-== 497
+== 506
 -- truncate_limit: 100
 -- variance(int8) covers numeric_combine
 -- avg(numeric) covers numeric_avg_combine
@@ -4819,7 +4907,7 @@ FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF, VERBOSE) SELECT variance(unique1::int8), avg(unique1::numeric) FROM (((SELECT..."
-== 498
+== 507
 -- truncate_limit: 100
 SELECT variance(unique1::int8), avg(unique1::numeric)
 FROM (SELECT * FROM tenk1
@@ -4835,13 +4923,13 @@ FUNCTION: name="variance" function="variance" schema="" ctx=Call
 FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (((SELECT * FROM tenk1 UNION ALL SELECT * FROM tenk1) UNION ALL SELECT * FROM ten..."
-== 499
+== 508
 -- truncate_limit: 100
 ROLLBACK
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 500
+== 509
 -- truncate_limit: 100
 -- test coverage for dense_rank
 SELECT dense_rank(x) WITHIN GROUP (ORDER BY x) FROM (VALUES (1),(1),(2),(2),(3),(3)) v(x) GROUP BY (x) ORDER BY 1
@@ -4849,7 +4937,7 @@ SELECT dense_rank(x) WITHIN GROUP (ORDER BY x) FROM (VALUES (1),(1),(2),(2),(3),
 FUNCTION: name="dense_rank" function="dense_rank" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT dense_rank(x) WITHIN GROUP (ORDER BY x) FROM (VALUES (...)) v(x) GROUP BY x ORDER BY 1"
-== 501
+== 510
 -- truncate_limit: 100
 -- Ensure that the STRICT checks for aggregates does not take NULLness
 -- of ORDER BY columns into account. See bug report around
@@ -4859,14 +4947,14 @@ SELECT min(x ORDER BY y) FROM (VALUES(1, NULL)) AS d(x,y)
 FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT min(x ORDER BY y) FROM (VALUES (1, NULL)) d(x, y)"
-== 502
+== 511
 -- truncate_limit: 100
 SELECT min(x ORDER BY y) FROM (VALUES(1, 2)) AS d(x,y)
 --
 FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT min(x ORDER BY y) FROM (VALUES (1, 2)) d(x, y)"
-== 503
+== 512
 -- truncate_limit: 100
 -- check collation-sensitive matching between grouping expressions
 select v||'a', case v||'a' when 'aa' then 1 else 0 end, count(*)
@@ -4877,7 +4965,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 FUNCTION: name="unnest" function="unnest" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM unnest(ARRAY['a', 'b']) u(v) GROUP BY v || 'a' ORDER BY 1"
-== 504
+== 513
 -- truncate_limit: 100
 select v||'a', case when v||'a' = 'aa' then 1 else 0 end, count(*)
   from unnest(array['a','b']) u(v)
@@ -4887,7 +4975,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 FUNCTION: name="unnest" function="unnest" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM unnest(ARRAY['a', 'b']) u(v) GROUP BY v || 'a' ORDER BY 1"
-== 505
+== 514
 -- truncate_limit: 100
 |--
 -- Hash Aggregation Spill tests
@@ -4897,13 +4985,13 @@ set enable_sort=false
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_sort TO FALSE"
-== 506
+== 515
 -- truncate_limit: 100
 set work_mem='64kB'
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET work_mem TO \"64kB\""
-== 507
+== 516
 -- truncate_limit: 100
 select unique1, count(*), sum(twothousand) from tenk1
 group by unique1
@@ -4917,19 +5005,19 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM tenk1 GROUP BY unique1 HAVING sum(fivethous) > 4975 ORDER BY sum(twothousand)"
-== 508
+== 517
 -- truncate_limit: 100
 set work_mem to default
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET work_mem TO DEFAULT"
-== 509
+== 518
 -- truncate_limit: 100
 set enable_sort to default
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_sort TO DEFAULT"
-== 510
+== 519
 -- truncate_limit: 100
 |--
 -- Compare results between plans using sorting and plans using hash
@@ -4940,7 +5028,7 @@ set work_mem='64kB'
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET work_mem TO \"64kB\""
-== 511
+== 520
 -- truncate_limit: 100
 create table agg_data_2k as
 select g from generate_series(0, 1999) g
@@ -4950,14 +5038,14 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE agg_data_2k AS SELECT g FROM generate_series(0, 1999) g"
-== 512
+== 521
 -- truncate_limit: 100
 analyze agg_data_2k
 --
 TABLE: name="agg_data_2k" schema="" table="agg_data_2k" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE agg_data_2k"
-== 513
+== 522
 -- truncate_limit: 100
 create table agg_data_20k as
 select g from generate_series(0, 19999) g
@@ -4967,14 +5055,14 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE agg_data_20k AS SELECT g FROM generate_series(0, 19999) g"
-== 514
+== 523
 -- truncate_limit: 100
 analyze agg_data_20k
 --
 TABLE: name="agg_data_20k" schema="" table="agg_data_20k" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE agg_data_20k"
-== 515
+== 524
 -- truncate_limit: 100
 -- Produce results with sorting.
 
@@ -4982,13 +5070,13 @@ set enable_hashagg = false
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_hashagg TO FALSE"
-== 516
+== 525
 -- truncate_limit: 100
 set jit_above_cost = 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET jit_above_cost TO 0"
-== 517
+== 526
 -- truncate_limit: 100
 explain (costs off)
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
@@ -5000,7 +5088,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT g % 10000 AS c1, sum(g::numeric) AS c2, count(*) AS c3 FROM agg_data_2..."
-== 518
+== 527
 -- truncate_limit: 100
 create table agg_group_1 as
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
@@ -5013,7 +5101,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE agg_group_1 AS SELECT g % 10000 AS c1, sum(g::numeric) AS c2, count(*) AS c3 FROM ag..."
-== 519
+== 528
 -- truncate_limit: 100
 create table agg_group_2 as
 select * from
@@ -5035,13 +5123,13 @@ FILTER: schema="" table="r" column="a"
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE agg_group_2 AS SELECT * FROM (VALUES (100), (300), (500)) r(a), LATERAL (SELECT (g /..."
-== 520
+== 529
 -- truncate_limit: 100
 set jit_above_cost to default
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET jit_above_cost TO DEFAULT"
-== 521
+== 530
 -- truncate_limit: 100
 create table agg_group_3 as
 select (g/2)::numeric as c1, sum(7::int4) as c2, count(*) as c3
@@ -5054,7 +5142,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE agg_group_3 AS SELECT (g / 2)::numeric AS c1, sum(7::int4) AS c2, count(*) AS c3 FRO..."
-== 522
+== 531
 -- truncate_limit: 100
 create table agg_group_4 as
 select (g/2)::numeric as c1, array_agg(g::numeric) as c2, count(*) as c3
@@ -5067,7 +5155,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE agg_group_4 AS SELECT (g / 2)::numeric AS c1, array_agg(g::numeric) AS c2, count(*) ..."
-== 523
+== 532
 -- truncate_limit: 100
 -- Produce results with hash aggregation
 
@@ -5075,19 +5163,19 @@ set enable_hashagg = true
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_hashagg TO TRUE"
-== 524
+== 533
 -- truncate_limit: 100
 set enable_sort = false
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_sort TO FALSE"
-== 525
+== 534
 -- truncate_limit: 100
 set jit_above_cost = 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET jit_above_cost TO 0"
-== 526
+== 535
 -- truncate_limit: 100
 explain (costs off)
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
@@ -5099,7 +5187,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT g % 10000 AS c1, sum(g::numeric) AS c2, count(*) AS c3 FROM agg_data_2..."
-== 527
+== 536
 -- truncate_limit: 100
 create table agg_hash_1 as
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
@@ -5112,7 +5200,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE agg_hash_1 AS SELECT g % 10000 AS c1, sum(g::numeric) AS c2, count(*) AS c3 FROM agg..."
-== 528
+== 537
 -- truncate_limit: 100
 create table agg_hash_2 as
 select * from
@@ -5134,13 +5222,13 @@ FILTER: schema="" table="r" column="a"
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE agg_hash_2 AS SELECT * FROM (VALUES (100), (300), (500)) r(a), LATERAL (SELECT (g / ..."
-== 529
+== 538
 -- truncate_limit: 100
 set jit_above_cost to default
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET jit_above_cost TO DEFAULT"
-== 530
+== 539
 -- truncate_limit: 100
 create table agg_hash_3 as
 select (g/2)::numeric as c1, sum(7::int4) as c2, count(*) as c3
@@ -5153,7 +5241,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE agg_hash_3 AS SELECT (g / 2)::numeric AS c1, sum(7::int4) AS c2, count(*) AS c3 FROM..."
-== 531
+== 540
 -- truncate_limit: 100
 create table agg_hash_4 as
 select (g/2)::numeric as c1, array_agg(g::numeric) as c2, count(*) as c3
@@ -5166,19 +5254,19 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE agg_hash_4 AS SELECT (g / 2)::numeric AS c1, array_agg(g::numeric) AS c2, count(*) A..."
-== 532
+== 541
 -- truncate_limit: 100
 set enable_sort = true
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_sort TO TRUE"
-== 533
+== 542
 -- truncate_limit: 100
 set work_mem to default
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET work_mem TO DEFAULT"
-== 534
+== 543
 -- truncate_limit: 100
 -- Compare group aggregation results to hash aggregation results
 
@@ -5192,7 +5280,7 @@ TABLE: name="agg_group_1" schema="" table="agg_group_1" ctx=Select
 TABLE: name="agg_hash_1" schema="" table="agg_hash_1" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "(SELECT * FROM agg_hash_1 EXCEPT SELECT * FROM agg_group_1) UNION ALL (SELECT * FROM agg_group_1 ..."
-== 535
+== 544
 -- truncate_limit: 100
 (select * from agg_hash_2 except select * from agg_group_2)
   union all
@@ -5204,7 +5292,7 @@ TABLE: name="agg_group_2" schema="" table="agg_group_2" ctx=Select
 TABLE: name="agg_hash_2" schema="" table="agg_hash_2" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "(SELECT * FROM agg_hash_2 EXCEPT SELECT * FROM agg_group_2) UNION ALL (SELECT * FROM agg_group_2 ..."
-== 536
+== 545
 -- truncate_limit: 100
 (select * from agg_hash_3 except select * from agg_group_3)
   union all
@@ -5216,7 +5304,7 @@ TABLE: name="agg_group_3" schema="" table="agg_group_3" ctx=Select
 TABLE: name="agg_hash_3" schema="" table="agg_hash_3" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "(SELECT * FROM agg_hash_3 EXCEPT SELECT * FROM agg_group_3) UNION ALL (SELECT * FROM agg_group_3 ..."
-== 537
+== 546
 -- truncate_limit: 100
 (select * from agg_hash_4 except select * from agg_group_4)
   union all
@@ -5228,56 +5316,56 @@ TABLE: name="agg_group_4" schema="" table="agg_group_4" ctx=Select
 TABLE: name="agg_hash_4" schema="" table="agg_hash_4" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "(SELECT * FROM agg_hash_4 EXCEPT SELECT * FROM agg_group_4) UNION ALL (SELECT * FROM agg_group_4 ..."
-== 538
+== 547
 -- truncate_limit: 100
 drop table agg_group_1
 --
 TABLE: name="agg_group_1" schema="" table="agg_group_1" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE agg_group_1"
-== 539
+== 548
 -- truncate_limit: 100
 drop table agg_group_2
 --
 TABLE: name="agg_group_2" schema="" table="agg_group_2" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE agg_group_2"
-== 540
+== 549
 -- truncate_limit: 100
 drop table agg_group_3
 --
 TABLE: name="agg_group_3" schema="" table="agg_group_3" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE agg_group_3"
-== 541
+== 550
 -- truncate_limit: 100
 drop table agg_group_4
 --
 TABLE: name="agg_group_4" schema="" table="agg_group_4" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE agg_group_4"
-== 542
+== 551
 -- truncate_limit: 100
 drop table agg_hash_1
 --
 TABLE: name="agg_hash_1" schema="" table="agg_hash_1" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE agg_hash_1"
-== 543
+== 552
 -- truncate_limit: 100
 drop table agg_hash_2
 --
 TABLE: name="agg_hash_2" schema="" table="agg_hash_2" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE agg_hash_2"
-== 544
+== 553
 -- truncate_limit: 100
 drop table agg_hash_3
 --
 TABLE: name="agg_hash_3" schema="" table="agg_hash_3" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE agg_hash_3"
-== 545
+== 554
 -- truncate_limit: 100
 drop table agg_hash_4
 --

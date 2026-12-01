@@ -143,6 +143,7 @@ func makeDefElemExtended(nameSpace, name string, arg *ast.Node, defaction ast.De
 		Arg:          arg,
 		Defaction:    defaction,
 		Location:     location,
+		ArgLocation:  -1, // libpg_query patch 15
 	})
 }
 

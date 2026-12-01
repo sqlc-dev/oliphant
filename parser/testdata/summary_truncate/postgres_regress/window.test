@@ -342,7 +342,7 @@ FILTER: schema="" table="" column="total"
 FILTER: schema="" table="" column="fourcount"
 FILTER: schema="" table="" column="twosum"
 STMT: SelectStmt
-TRUNCATED: "SELECT * FROM (SELECT ... FROM tenk1) sub WHERE total <> (fourcount + twosum)"
+TRUNCATED: "SELECT * FROM (SELECT ... FROM tenk1) sub WHERE total <> fourcount + twosum"
 == 035
 -- truncate_limit: 100
 SELECT avg(four) OVER (PARTITION BY four ORDER BY thousand / 100) FROM tenk1 WHERE unique2 < 10
@@ -3457,13 +3457,13 @@ TRUNCATED: "SELECT * FROM (SELECT ... FROM empsalary) emp WHERE c <= 3"
 == 295
 -- truncate_limit: 100
 -- Ensure we get the correct run condition when the window function is both
--- monotonically increasing and decreasing.
+-- monotonically increasing and decreasing in RANGE mode without an ORDER BY
 EXPLAIN (COSTS OFF)
 SELECT * FROM
   (SELECT empno,
           depname,
           salary,
-          count(empno) OVER () c
+          count(empno) OVER (RANGE BETWEEN CURRENT ROW AND CURRENT ROW) c
    FROM empsalary) emp
 WHERE c = 1
 --
@@ -3472,8 +3472,45 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 FILTER: schema="" table="" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, depname, salary, count(empno) OVER () AS c FROM ..."
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, depname, salary, count(empno) OVER (RANGE BETWEE..."
 == 296
+-- truncate_limit: 100
+-- As above, but check we detect it's monotonically increasing
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          depname,
+          salary,
+          count(empno) OVER (RANGE BETWEEN CURRENT ROW AND CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+TABLE: name="empsalary" schema="" table="empsalary" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="c"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, depname, salary, count(empno) OVER (RANGE BETWEE..."
+== 297
+-- truncate_limit: 100
+-- Ensure that ROWS mode without an ORDER BY doesn't think it's monotonically
+-- decreasing, i.e. don't push down the run condition.
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          depname,
+          salary,
+          count(empno) OVER (ROWS BETWEEN CURRENT ROW AND CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c > 1
+--
+TABLE: name="empsalary" schema="" table="empsalary" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="c"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, depname, salary, count(empno) OVER (ROWS BETWEEN..."
+== 298
 -- truncate_limit: 100
 -- Try another case with a WindowFunc with a byref return type
 SELECT * FROM
@@ -3488,7 +3525,7 @@ FUNCTION: name="lead" function="lead" schema="" ctx=Call
 FILTER: schema="" table="" column="rn"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ... FROM empsalary) emp WHERE rn < 1"
-== 297
+== 299
 -- truncate_limit: 100
 -- Some more complex cases with multiple window clauses
 EXPLAIN (COSTS OFF)
@@ -3514,7 +3551,7 @@ FILTER: schema="" table="" column="nt"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT *, count(salary) OVER (PARTITION BY depname || '') AS c..."
-== 298
+== 300
 -- truncate_limit: 100
 -- Ensure we correctly filter out all of the run conditions from each window
 SELECT * FROM
@@ -3538,7 +3575,7 @@ FILTER: schema="" table="" column="c1"
 FILTER: schema="" table="" column="nt"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ... FROM empsalary) e WHERE rn <= 1 AND c1 <= 3 AND nt < 2"
-== 299
+== 301
 -- truncate_limit: 100
 -- Ensure we remove references to reduced outer joins as nulling rels in run
 -- conditions
@@ -3560,7 +3597,7 @@ FILTER: schema="" table="e2" column="empno"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM (SELECT ntile(e2.salary) OVER (PARTITION BY e1.depname) AS c FR..."
-== 300
+== 302
 -- truncate_limit: 100
 -- Ensure the run condition optimization is used in cases where the WindowFunc
 -- has a Var from another query level
@@ -3575,7 +3612,7 @@ FILTER: schema="" table="s" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM (SELECT ntile(s1.x) OVER () AS c FROM (SELECT (SELECT 1) AS x) ..."
-== 301
+== 303
 -- truncate_limit: 100
 -- Tests to ensure we don't push down the run condition when it's not valid to
 -- do so.
@@ -3596,7 +3633,7 @@ FILTER: schema="" table="" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(*) OVER (ORDER BY salary DESC ROWS..."
-== 302
+== 304
 -- truncate_limit: 100
 -- Ensure we don't push down when the window function's monotonic properties
 -- don't match that of the clauses.
@@ -3614,7 +3651,7 @@ FILTER: schema="" table="" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(*) OVER (ORDER BY salary) AS c FRO..."
-== 303
+== 305
 -- truncate_limit: 100
 -- Ensure we don't use a run condition when there's a volatile function in the
 -- WindowFunc
@@ -3633,7 +3670,7 @@ FILTER: schema="" table="" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(random()) OVER (ORDER BY empno DES..."
-== 304
+== 306
 -- truncate_limit: 100
 -- Ensure we don't use a run condition when the WindowFunc contains subplans
 EXPLAIN (COSTS OFF)
@@ -3650,7 +3687,168 @@ FILTER: schema="" table="" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count((SELECT 1)) OVER (ORDER BY empno D..."
-== 305
+== 307
+-- truncate_limit: 100
+|--
+-- Ensure we get the correct behavior for run condition pushdown when the
+-- frame option has an EXCLUDE clause
+|--
+
+-- Ensure pushdown occurs for ROWS BETWEEN UNBOUNDED PRECEDING with EXCLUDE
+-- CURRENT ROW with COUNT(*)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+TABLE: name="empsalary" schema="" table="empsalary" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="c"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(*) OVER (ORDER BY salary ROWS BETW..."
+== 308
+-- truncate_limit: 100
+-- Ensure pushdown occurs for GROUPS BETWEEN UNBOUNDED PRECEDING with EXCLUDE
+-- CURRENT ROW with COUNT(*)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+TABLE: name="empsalary" schema="" table="empsalary" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="c"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(*) OVER (ORDER BY salary GROUPS BE..."
+== 309
+-- truncate_limit: 100
+-- Ensure pushdown occurs for RANGE BETWEEN UNBOUNDED PRECEDING with EXCLUDE
+-- CURRENT ROW with COUNT(*)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+TABLE: name="empsalary" schema="" table="empsalary" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="c"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(*) OVER (ORDER BY salary RANGE BET..."
+== 310
+-- truncate_limit: 100
+-- Ensure we don't get pushdown when a FILTER clause is present
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) FILTER (WHERE salary > 4000) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+TABLE: name="empsalary" schema="" table="empsalary" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="c"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(*) FILTER (WHERE salary > 4000) OV..."
+== 311
+-- truncate_limit: 100
+-- Ensure we don't get pushdown with COUNT(ANY)
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(salary) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE CURRENT ROW) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+TABLE: name="empsalary" schema="" table="empsalary" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="c"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(salary) OVER (ORDER BY salary ROWS..."
+== 312
+-- truncate_limit: 100
+-- Ensure we don't get pushdown with EXCLUDE GROUP
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE GROUP) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+TABLE: name="empsalary" schema="" table="empsalary" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="c"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(*) OVER (ORDER BY salary ROWS BETW..."
+== 313
+-- truncate_limit: 100
+-- Ensure we don't get pushdown with EXCLUDE TIES
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary ROWS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE TIES) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+TABLE: name="empsalary" schema="" table="empsalary" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="c"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(*) OVER (ORDER BY salary ROWS BETW..."
+== 314
+-- truncate_limit: 100
+-- Ensure we don't get pushdown with GROUPS mode and EXCLUDE GROUP
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary GROUPS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE GROUP) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+TABLE: name="empsalary" schema="" table="empsalary" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="c"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(*) OVER (ORDER BY salary GROUPS BE..."
+== 315
+-- truncate_limit: 100
+-- Ensure we don't get pushdown with GROUPS mode and EXCLUDE TIES
+EXPLAIN (COSTS OFF)
+SELECT * FROM
+  (SELECT empno,
+          salary,
+          count(*) OVER (ORDER BY salary GROUPS BETWEEN UNBOUNDED PRECEDING AND 0 PRECEDING EXCLUDE TIES) c
+   FROM empsalary) emp
+WHERE c <= 3
+--
+TABLE: name="empsalary" schema="" table="empsalary" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="c"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT empno, salary, count(*) OVER (ORDER BY salary GROUPS BE..."
+== 316
 -- truncate_limit: 100
 -- Test Sort node collapsing
 EXPLAIN (COSTS OFF)
@@ -3668,7 +3866,7 @@ FILTER: schema="" table="" column="depname"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT depname, sum(salary) OVER (PARTITION BY depname ORDER B..."
-== 306
+== 317
 -- truncate_limit: 100
 -- Ensure that the evaluation order of the WindowAggs results in the WindowAgg
 -- with the same sort order that's required by the ORDER BY is evaluated last.
@@ -3687,7 +3885,7 @@ FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT empno, enroll_date, depname, sum(salary) OVER (PARTITION BY depname OR..."
-== 307
+== 318
 -- truncate_limit: 100
 -- As above, but with an adjusted ORDER BY to ensure the above plan didn't
 -- perform only 2 sorts by accident.
@@ -3706,13 +3904,13 @@ FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT empno, enroll_date, depname, sum(salary) OVER (PARTITION BY depname OR..."
-== 308
+== 319
 -- truncate_limit: 100
 SET enable_hashagg TO off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_hashagg TO OFF"
-== 309
+== 320
 -- truncate_limit: 100
 -- Ensure we don't get a sort for both DISTINCT and ORDER BY.  We expect the
 -- sort for the DISTINCT to provide presorted input for the ORDER BY.
@@ -3732,7 +3930,7 @@ FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT DISTINCT empno, enroll_date, depname, sum(salary) OVER (PARTITION BY d..."
-== 310
+== 321
 -- truncate_limit: 100
 -- As above but adjust the ORDER BY clause to help ensure the plan with the
 -- minimum amount of sorting wasn't a fluke.
@@ -3752,13 +3950,13 @@ FUNCTION: name="min" function="min" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT DISTINCT empno, enroll_date, depname, sum(salary) OVER (PARTITION BY d..."
-== 311
+== 322
 -- truncate_limit: 100
 RESET enable_hashagg
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_hashagg"
-== 312
+== 323
 -- truncate_limit: 100
 -- Test Sort node reordering
 EXPLAIN (COSTS OFF)
@@ -3773,7 +3971,7 @@ FUNCTION: name="lag" function="lag" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT lead(1) OVER (PARTITION BY depname ORDER BY salary, enroll_date), lag(..."
-== 313
+== 324
 -- truncate_limit: 100
 -- Test incremental sorting
 EXPLAIN (COSTS OFF)
@@ -3795,7 +3993,7 @@ FILTER: schema="" table="" column="last_emp"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT depname, empno, salary, enroll_date, row_number() OVER ..."
-== 314
+== 325
 -- truncate_limit: 100
 SELECT * FROM
   (SELECT depname,
@@ -3814,7 +4012,7 @@ FILTER: schema="" table="" column="first_emp"
 FILTER: schema="" table="" column="last_emp"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ... FROM empsalary) emp WHERE first_emp = 1 OR last_emp = 1"
-== 315
+== 326
 -- truncate_limit: 100
 -- cleanup
 DROP TABLE empsalary
@@ -3822,7 +4020,7 @@ DROP TABLE empsalary
 TABLE: name="empsalary" schema="" table="empsalary" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE empsalary"
-== 316
+== 327
 -- truncate_limit: 100
 -- test user-defined window function with named args and default args
 CREATE FUNCTION nth_value_def(val anyelement, n integer = 1) RETURNS anyelement
@@ -3831,7 +4029,7 @@ CREATE FUNCTION nth_value_def(val anyelement, n integer = 1) RETURNS anyelement
 FUNCTION: name="nth_value_def" function="nth_value_def" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION nth_value_def(val anyelement, n int = 1) RETURNS anyelement LANGUAGE internal WIN..."
-== 317
+== 328
 -- truncate_limit: 100
 SELECT nth_value_def(n := 2, val := ten) OVER (PARTITION BY four), ten, four
   FROM (SELECT * FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten) s
@@ -3841,7 +4039,7 @@ FUNCTION: name="nth_value_def" function="nth_value_def" schema="" ctx=Call
 FILTER: schema="" table="" column="unique2"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (SELECT * FROM tenk1 WHERE ... ORDER BY four, ten) s"
-== 318
+== 329
 -- truncate_limit: 100
 SELECT nth_value_def(ten) OVER (PARTITION BY four), ten, four
   FROM (SELECT * FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten) s
@@ -3851,7 +4049,7 @@ FUNCTION: name="nth_value_def" function="nth_value_def" schema="" ctx=Call
 FILTER: schema="" table="" column="unique2"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (SELECT * FROM tenk1 WHERE ... ORDER BY four, ten) s"
-== 319
+== 330
 -- truncate_limit: 100
 |--
 -- Test the basic moving-aggregate machinery
@@ -3867,7 +4065,7 @@ LANGUAGE SQL IMMUTABLE
 FUNCTION: name="logging_sfunc_nonstrict" function="logging_sfunc_nonstrict" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION logging_sfunc_nonstrict(text, anyelement) RETURNS text AS $$ SELECT COALESCE($1, ..."
-== 320
+== 331
 -- truncate_limit: 100
 CREATE FUNCTION logging_msfunc_nonstrict(text, anyelement) RETURNS text AS
 $$ SELECT COALESCE($1, '') || '+' || quote_nullable($2) $$
@@ -3876,7 +4074,7 @@ LANGUAGE SQL IMMUTABLE
 FUNCTION: name="logging_msfunc_nonstrict" function="logging_msfunc_nonstrict" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION logging_msfunc_nonstrict(text, anyelement) RETURNS text AS $$ SELECT COALESCE($1,..."
-== 321
+== 332
 -- truncate_limit: 100
 CREATE FUNCTION logging_minvfunc_nonstrict(text, anyelement) RETURNS text AS
 $$ SELECT $1 || '-' || quote_nullable($2) $$
@@ -3885,7 +4083,7 @@ LANGUAGE SQL IMMUTABLE
 FUNCTION: name="logging_minvfunc_nonstrict" function="logging_minvfunc_nonstrict" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION logging_minvfunc_nonstrict(text, anyelement) RETURNS text AS $$ SELECT $1 || '-' ..."
-== 322
+== 333
 -- truncate_limit: 100
 CREATE AGGREGATE logging_agg_nonstrict (anyelement)
 (
@@ -3898,7 +4096,7 @@ CREATE AGGREGATE logging_agg_nonstrict (anyelement)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE logging_agg_nonstrict (anyelement) (stype = text, sfunc = logging_sfunc_nonstric..."
-== 323
+== 334
 -- truncate_limit: 100
 CREATE AGGREGATE logging_agg_nonstrict_initcond (anyelement)
 (
@@ -3913,7 +4111,7 @@ CREATE AGGREGATE logging_agg_nonstrict_initcond (anyelement)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE logging_agg_nonstrict_initcond (anyelement) (stype = text, sfunc = logging_sfunc..."
-== 324
+== 335
 -- truncate_limit: 100
 CREATE FUNCTION logging_sfunc_strict(text, anyelement) RETURNS text AS
 $$ SELECT $1 || '*' || quote_nullable($2) $$
@@ -3922,7 +4120,7 @@ LANGUAGE SQL STRICT IMMUTABLE
 FUNCTION: name="logging_sfunc_strict" function="logging_sfunc_strict" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION logging_sfunc_strict(text, anyelement) RETURNS text AS $$ SELECT $1 || '*' || quo..."
-== 325
+== 336
 -- truncate_limit: 100
 CREATE FUNCTION logging_msfunc_strict(text, anyelement) RETURNS text AS
 $$ SELECT $1 || '+' || quote_nullable($2) $$
@@ -3931,7 +4129,7 @@ LANGUAGE SQL STRICT IMMUTABLE
 FUNCTION: name="logging_msfunc_strict" function="logging_msfunc_strict" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION logging_msfunc_strict(text, anyelement) RETURNS text AS $$ SELECT $1 || '+' || qu..."
-== 326
+== 337
 -- truncate_limit: 100
 CREATE FUNCTION logging_minvfunc_strict(text, anyelement) RETURNS text AS
 $$ SELECT $1 || '-' || quote_nullable($2) $$
@@ -3940,7 +4138,7 @@ LANGUAGE SQL STRICT IMMUTABLE
 FUNCTION: name="logging_minvfunc_strict" function="logging_minvfunc_strict" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION logging_minvfunc_strict(text, anyelement) RETURNS text AS $$ SELECT $1 || '-' || ..."
-== 327
+== 338
 -- truncate_limit: 100
 CREATE AGGREGATE logging_agg_strict (text)
 (
@@ -3953,7 +4151,7 @@ CREATE AGGREGATE logging_agg_strict (text)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE logging_agg_strict (text) (stype = text, sfunc = logging_sfunc_strict, mstype = ..."
-== 328
+== 339
 -- truncate_limit: 100
 CREATE AGGREGATE logging_agg_strict_initcond (anyelement)
 (
@@ -3968,7 +4166,7 @@ CREATE AGGREGATE logging_agg_strict_initcond (anyelement)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE logging_agg_strict_initcond (anyelement) (stype = text, sfunc = logging_sfunc_st..."
-== 329
+== 340
 -- truncate_limit: 100
 -- test strict and non-strict cases
 SELECT
@@ -3997,7 +4195,7 @@ FUNCTION: name="logging_agg_strict" function="logging_agg_strict" schema="" ctx=
 FUNCTION: name="logging_agg_strict_initcond" function="logging_agg_strict_initcond" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(p, i, v) WINDOW wnd AS (PARTITION BY p ORDER BY i ROWS BETWEEN 1..."
-== 330
+== 341
 -- truncate_limit: 100
 -- and again, but with filter
 SELECT
@@ -4027,7 +4225,7 @@ FUNCTION: name="logging_agg_strict" function="logging_agg_strict" schema="" ctx=
 FUNCTION: name="logging_agg_strict_initcond" function="logging_agg_strict_initcond" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(p, i, f, v) WINDOW wnd AS (PARTITION BY p ORDER BY i ROWS BETWEE..."
-== 331
+== 342
 -- truncate_limit: 100
 -- test that volatile arguments disable moving-aggregate mode
 SELECT
@@ -4049,7 +4247,7 @@ FUNCTION: name="logging_agg_strict" function="logging_agg_strict" schema="" ctx=
 FUNCTION: name="random" function="random" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v) WINDOW wnd AS (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CUR..."
-== 332
+== 343
 -- truncate_limit: 100
 SELECT
 	i::text || ':' || COALESCE(v::text, 'NULL') as row,
@@ -4070,7 +4268,7 @@ FUNCTION: name="logging_agg_strict" function="logging_agg_strict" schema="" ctx=
 FUNCTION: name="random" function="random" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v) WINDOW wnd AS (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CUR..."
-== 333
+== 344
 -- truncate_limit: 100
 -- test that non-overlapping windows don't use inverse transitions
 SELECT
@@ -4086,7 +4284,7 @@ ORDER BY i
 FUNCTION: name="logging_agg_strict" function="logging_agg_strict" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v) WINDOW wnd AS (ORDER BY i ROWS BETWEEN CURRENT ROW AND CUR..."
-== 334
+== 345
 -- truncate_limit: 100
 -- test that returning NULL from the inverse transition functions
 -- restarts the aggregation from scratch. The second aggregate is supposed
@@ -4100,7 +4298,7 @@ LANGUAGE SQL STRICT
 FUNCTION: name="sum_int_randrestart_minvfunc" function="sum_int_randrestart_minvfunc" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION sum_int_randrestart_minvfunc(int4, int4) RETURNS int4 AS $$ SELECT CASE WHEN rand..."
-== 335
+== 346
 -- truncate_limit: 100
 CREATE AGGREGATE sum_int_randomrestart (int4)
 (
@@ -4113,7 +4311,7 @@ CREATE AGGREGATE sum_int_randomrestart (int4)
 --
 STMT: DefineStmt
 TRUNCATED: "CREATE AGGREGATE sum_int_randomrestart (int4) (stype = int4, sfunc = int4pl, mstype = int4, msfun..."
-== 336
+== 347
 -- truncate_limit: 100
 WITH
 vs AS (
@@ -4146,7 +4344,7 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "WITH vs AS (...), sum_following AS (...) SELECT DISTINCT ... AS ... FROM vs JOIN sum_following ON..."
-== 337
+== 348
 -- truncate_limit: 100
 |--
 -- Test various built-in aggregates that have moving-aggregate support
@@ -4159,7 +4357,7 @@ SELECT i,AVG(v::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED 
 FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 338
+== 349
 -- truncate_limit: 100
 SELECT i,AVG(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
@@ -4167,7 +4365,7 @@ SELECT i,AVG(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOL
 FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 339
+== 350
 -- truncate_limit: 100
 SELECT i,AVG(v::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
@@ -4175,7 +4373,7 @@ SELECT i,AVG(v::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDE
 FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 340
+== 351
 -- truncate_limit: 100
 SELECT i,AVG(v::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1.5),(2,2.5),(3,NULL),(4,NULL)) t(i,v)
@@ -4183,7 +4381,7 @@ SELECT i,AVG(v::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED
 FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 341
+== 352
 -- truncate_limit: 100
 SELECT i,AVG(v::interval) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,'1 sec'),(2,'2 sec'),(3,NULL),(4,NULL)) t(i,v)
@@ -4191,7 +4389,7 @@ SELECT i,AVG(v::interval) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDE
 FUNCTION: name="avg" function="avg" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 342
+== 353
 -- truncate_limit: 100
 -- moving aggregates over infinite intervals
 SELECT  x
@@ -4216,7 +4414,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(x)"
-== 343
+== 354
 -- truncate_limit: 100
 --should fail.
 SELECT x, avg(x) OVER(ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING)
@@ -4230,7 +4428,7 @@ FUNCTION: name="avg" function="avg" schema="" ctx=Call
 FUNCTION: name="now" function="now" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT x, avg(x) OVER (ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING) FROM (VALUES (...)) v(x)"
-== 344
+== 355
 -- truncate_limit: 100
 --should fail.
 SELECT x, sum(x) OVER(ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING)
@@ -4244,7 +4442,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 FUNCTION: name="now" function="now" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT x, sum(x) OVER (ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING) FROM (VALUES (...)) v(x)"
-== 345
+== 356
 -- truncate_limit: 100
 SELECT i,SUM(v::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
@@ -4252,7 +4450,7 @@ SELECT i,SUM(v::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDE
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 346
+== 357
 -- truncate_limit: 100
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
@@ -4260,7 +4458,7 @@ SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOL
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 347
+== 358
 -- truncate_limit: 100
 SELECT i,SUM(v::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
@@ -4268,7 +4466,7 @@ SELECT i,SUM(v::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED 
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 348
+== 359
 -- truncate_limit: 100
 SELECT i,SUM(v::money) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,'1.10'),(2,'2.20'),(3,NULL),(4,NULL)) t(i,v)
@@ -4276,7 +4474,7 @@ SELECT i,SUM(v::money) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED F
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 349
+== 360
 -- truncate_limit: 100
 SELECT i,SUM(v::interval) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,'1 sec'),(2,'2 sec'),(3,NULL),(4,NULL)) t(i,v)
@@ -4284,7 +4482,7 @@ SELECT i,SUM(v::interval) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDE
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 350
+== 361
 -- truncate_limit: 100
 SELECT i,SUM(v::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1.1),(2,2.2),(3,NULL),(4,NULL)) t(i,v)
@@ -4292,7 +4490,7 @@ SELECT i,SUM(v::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 351
+== 362
 -- truncate_limit: 100
 SELECT SUM(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1.01),(2,2),(3,3)) v(i,n)
@@ -4300,7 +4498,7 @@ SELECT SUM(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED F
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(i, n)"
-== 352
+== 363
 -- truncate_limit: 100
 SELECT i,COUNT(v) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
@@ -4308,7 +4506,7 @@ SELECT i,COUNT(v) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOW
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 353
+== 364
 -- truncate_limit: 100
 SELECT i,COUNT(*) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
@@ -4316,7 +4514,7 @@ SELECT i,COUNT(*) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOW
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 354
+== 365
 -- truncate_limit: 100
 SELECT VAR_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4324,7 +4522,7 @@ SELECT VAR_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDE
 FUNCTION: name="var_pop" function="var_pop" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 355
+== 366
 -- truncate_limit: 100
 SELECT VAR_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4332,7 +4530,7 @@ SELECT VAR_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED F
 FUNCTION: name="var_pop" function="var_pop" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 356
+== 367
 -- truncate_limit: 100
 SELECT VAR_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4340,7 +4538,7 @@ SELECT VAR_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUN
 FUNCTION: name="var_pop" function="var_pop" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 357
+== 368
 -- truncate_limit: 100
 SELECT VAR_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4348,7 +4546,7 @@ SELECT VAR_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUND
 FUNCTION: name="var_pop" function="var_pop" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 358
+== 369
 -- truncate_limit: 100
 SELECT VAR_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4356,7 +4554,7 @@ SELECT VAR_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUND
 FUNCTION: name="var_samp" function="var_samp" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 359
+== 370
 -- truncate_limit: 100
 SELECT VAR_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4364,7 +4562,7 @@ SELECT VAR_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED 
 FUNCTION: name="var_samp" function="var_samp" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 360
+== 371
 -- truncate_limit: 100
 SELECT VAR_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4372,7 +4570,7 @@ SELECT VAR_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOU
 FUNCTION: name="var_samp" function="var_samp" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 361
+== 372
 -- truncate_limit: 100
 SELECT VAR_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4380,7 +4578,7 @@ SELECT VAR_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUN
 FUNCTION: name="var_samp" function="var_samp" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 362
+== 373
 -- truncate_limit: 100
 SELECT VARIANCE(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4388,7 +4586,7 @@ SELECT VARIANCE(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUND
 FUNCTION: name="variance" function="variance" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 363
+== 374
 -- truncate_limit: 100
 SELECT VARIANCE(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4396,7 +4594,7 @@ SELECT VARIANCE(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED 
 FUNCTION: name="variance" function="variance" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 364
+== 375
 -- truncate_limit: 100
 SELECT VARIANCE(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4404,7 +4602,7 @@ SELECT VARIANCE(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOU
 FUNCTION: name="variance" function="variance" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 365
+== 376
 -- truncate_limit: 100
 SELECT VARIANCE(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4412,7 +4610,7 @@ SELECT VARIANCE(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUN
 FUNCTION: name="variance" function="variance" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 366
+== 377
 -- truncate_limit: 100
 SELECT STDDEV_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
@@ -4420,7 +4618,7 @@ SELECT STDDEV_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOU
 FUNCTION: name="stddev_pop" function="stddev_pop" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 367
+== 378
 -- truncate_limit: 100
 SELECT STDDEV_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
@@ -4428,7 +4626,7 @@ SELECT STDDEV_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDE
 FUNCTION: name="stddev_pop" function="stddev_pop" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 368
+== 379
 -- truncate_limit: 100
 SELECT STDDEV_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
@@ -4436,7 +4634,7 @@ SELECT STDDEV_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNB
 FUNCTION: name="stddev_pop" function="stddev_pop" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 369
+== 380
 -- truncate_limit: 100
 SELECT STDDEV_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
@@ -4444,7 +4642,7 @@ SELECT STDDEV_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBO
 FUNCTION: name="stddev_pop" function="stddev_pop" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 370
+== 381
 -- truncate_limit: 100
 SELECT STDDEV_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
@@ -4452,7 +4650,7 @@ SELECT STDDEV_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBO
 FUNCTION: name="stddev_samp" function="stddev_samp" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 371
+== 382
 -- truncate_limit: 100
 SELECT STDDEV_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
@@ -4460,7 +4658,7 @@ SELECT STDDEV_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUND
 FUNCTION: name="stddev_samp" function="stddev_samp" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 372
+== 383
 -- truncate_limit: 100
 SELECT STDDEV_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
@@ -4468,7 +4666,7 @@ SELECT STDDEV_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UN
 FUNCTION: name="stddev_samp" function="stddev_samp" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 373
+== 384
 -- truncate_limit: 100
 SELECT STDDEV_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n)
@@ -4476,7 +4674,7 @@ SELECT STDDEV_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNB
 FUNCTION: name="stddev_samp" function="stddev_samp" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 374
+== 385
 -- truncate_limit: 100
 SELECT STDDEV(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4484,7 +4682,7 @@ SELECT STDDEV(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED
 FUNCTION: name="stddev" function="stddev" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 375
+== 386
 -- truncate_limit: 100
 SELECT STDDEV(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4492,7 +4690,7 @@ SELECT STDDEV(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FO
 FUNCTION: name="stddev" function="stddev" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 376
+== 387
 -- truncate_limit: 100
 SELECT STDDEV(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4500,7 +4698,7 @@ SELECT STDDEV(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUND
 FUNCTION: name="stddev" function="stddev" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 377
+== 388
 -- truncate_limit: 100
 SELECT STDDEV(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n)
@@ -4508,7 +4706,7 @@ SELECT STDDEV(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDE
 FUNCTION: name="stddev" function="stddev" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) r(i, n)"
-== 378
+== 389
 -- truncate_limit: 100
 -- test that inverse transition functions work with various frame options
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND CURRENT ROW)
@@ -4517,7 +4715,7 @@ SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND CURRENT ROW)
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 379
+== 390
 -- truncate_limit: 100
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v)
@@ -4525,7 +4723,7 @@ SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING)
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 380
+== 391
 -- truncate_limit: 100
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,3),(4,4)) t(i,v)
@@ -4533,7 +4731,7 @@ SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(i, v)"
-== 381
+== 392
 -- truncate_limit: 100
 -- ensure aggregate over numeric properly recovers from NaN values
 SELECT a, b,
@@ -4543,7 +4741,7 @@ FROM (VALUES(1,1::numeric),(2,2),(3,'NaN'),(4,3),(5,4)) t(a,b)
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) t(a, b)"
-== 382
+== 393
 -- truncate_limit: 100
 -- It might be tempting for someone to add an inverse trans function for
 -- float and double precision. This should not be done as it can give incorrect
@@ -4556,7 +4754,7 @@ FUNCTION: name="to_char" function="to_char" schema="" ctx=Call
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) n(i, n)"
-== 383
+== 394
 -- truncate_limit: 100
 SELECT i, b, bool_and(b) OVER w, bool_or(b) OVER w
   FROM (VALUES (1,true), (2,true), (3,false), (4,false), (5,true)) v(i,b)
@@ -4566,7 +4764,7 @@ FUNCTION: name="bool_and" function="bool_and" schema="" ctx=Call
 FUNCTION: name="bool_or" function="bool_or" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) v(i, b) WINDOW w AS (ORDER BY i ROWS BETWEEN CURRENT ROW AND 1 FOL..."
-== 384
+== 395
 -- truncate_limit: 100
 |--
 -- Test WindowAgg costing takes into account the number of rows that need to
@@ -4588,7 +4786,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) OVER (ORDER BY t1.unique1) FROM tenk1 t1 JOIN tenk1 t2 ON t1...."
-== 385
+== 396
 -- truncate_limit: 100
 -- Ensure we get a cheap total plan.  Lack of ORDER BY in the WindowClause
 -- means that all rows must be read from the join, so a cheap startup plan
@@ -4608,7 +4806,7 @@ FILTER: schema="" table="t2" column="two"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) OVER () FROM tenk1 t1 JOIN tenk1 t2 ON t1.unique1 = t2.tentho..."
-== 386
+== 397
 -- truncate_limit: 100
 -- Ensure we get a cheap total plan.  This time use UNBOUNDED FOLLOWING, which
 -- needs to read all join rows to output the first WindowAgg row.
@@ -4625,7 +4823,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) OVER (ORDER BY t1.unique1 ROWS BETWEEN UNBOUNDED PRECEDING AN..."
-== 387
+== 398
 -- truncate_limit: 100
 -- Ensure we get a cheap total plan.  This time use 10000 FOLLOWING so we need
 -- to read all join rows.
@@ -4642,7 +4840,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) OVER (ORDER BY t1.unique1 ROWS BETWEEN UNBOUNDED PRECEDING AN..."
-== 388
+== 399
 -- truncate_limit: 100
 -- Tests for problems with failure to walk or mutate expressions
 -- within window frame clauses.
@@ -4656,7 +4854,7 @@ FUNCTION: name="array_agg" function="array_agg" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM generate_series(1, 5) i WINDOW w AS (ORDER BY i ROWS BETWEEN ('foo' < 'foobar')::..."
-== 389
+== 400
 -- truncate_limit: 100
 -- test mutator (fails when inlined if expressions are not mutated)
 CREATE FUNCTION pg_temp.f(group_size BIGINT) RETURNS SETOF integer[]
@@ -4669,7 +4867,7 @@ $$ LANGUAGE SQL STABLE
 FUNCTION: name="pg_temp.f" function="f" schema="pg_temp" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION pg_temp.f(group_size bigint) RETURNS SETOF int[] AS $$\n    SELECT array_agg(s) OV..."
-== 390
+== 401
 -- truncate_limit: 100
 EXPLAIN (costs off) SELECT * FROM pg_temp.f(2)
 --
@@ -4677,7 +4875,7 @@ FUNCTION: name="pg_temp.f" function="f" schema="pg_temp" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM pg_temp.f(2)"
-== 391
+== 402
 -- truncate_limit: 100
 SELECT * FROM pg_temp.f(2)
 --

@@ -1493,6 +1493,170 @@ drop function tattle(x int, y int)
 718eef4c1b0cb41e
 == 242
 |--
+-- check that an upper-level qual is not pushed down if its operator is from a
+-- different btree opfamily than the subquery's grouping eqop
+|--
+BEGIN
+--
+b16b431979fc3e05
+== 243
+CREATE TYPE t_rec AS (x numeric)
+--
+ddab19488125e50d
+== 244
+CREATE TEMP TABLE pdt (id int, a t_rec)
+--
+8343c0be3ff6dea9
+== 245
+INSERT INTO pdt VALUES
+  (1, ROW(1.00)::t_rec),
+  (2, ROW(1.0)::t_rec),
+  (3, ROW(2)::t_rec)
+--
+abc5a61b2801e20e
+== 246
+-- DISTINCT ON: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a *= ROW(1.0)::t_rec
+--
+7ec2717145b0b2fb
+== 247
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a *= ROW(1.0)::t_rec
+--
+2b9f23a2aa7fb290
+== 248
+-- Window function PARTITION BY: conflict, qual stays outside the WindowAgg
+EXPLAIN (COSTS OFF)
+SELECT * FROM (
+  SELECT id, a, count(*) OVER (PARTITION BY a) AS cnt FROM pdt
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+8afd9919f91f34c0
+== 249
+SELECT * FROM (
+  SELECT id, a, count(*) OVER (PARTITION BY a) AS cnt FROM pdt
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+fd2ae9c142852c24
+== 250
+-- Plain DISTINCT: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW(1.0)::t_rec
+--
+aad41315d0e6ae7f
+== 251
+SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW(1.0)::t_rec
+--
+c214ac6c62ef1670
+== 252
+-- Positive: compatible opfamily, safe to push past the grouping
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a = ROW(1.0)::t_rec
+--
+a874819c5d9e5312
+== 253
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a = ROW(1.0)::t_rec
+--
+81005d2ad0b386b4
+== 254
+-- Set operations: any operation other than UNION ALL groups rows by equality,
+-- so the same opfamily-mismatch rules apply.
+CREATE TEMP TABLE u1 (a t_rec)
+--
+c6dd9e0e6632b7bc
+== 255
+CREATE TEMP TABLE u2 (a t_rec)
+--
+c6dd9e0e6632b7bc
+== 256
+INSERT INTO u1 VALUES (ROW(1.00)::t_rec), (ROW(1.0)::t_rec)
+--
+89b8af134fd51b36
+== 257
+INSERT INTO u2 VALUES (ROW(1.0)::t_rec)
+--
+aa19129d457aba16
+== 258
+-- UNION: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+b61e995d996b9e8a
+== 259
+SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+2225946c071ddccd
+== 260
+-- INTERSECT: same
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+31706e27c4f02e1f
+== 261
+SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+296922ea2ea49ddd
+== 262
+-- INTERSECT ALL: still groups
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+bb16f76fe204356d
+== 263
+SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+e642d411cfa50e06
+== 264
+-- UNION ALL of (UNION ...): an inner grouping node still exposes the
+-- conflict to a qual pushed down through the outer UNION ALL.
+EXPLAIN (COSTS OFF)
+SELECT * FROM (
+  (SELECT a FROM u1 UNION SELECT a FROM u2)
+  UNION ALL
+  SELECT a FROM u2
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+ac2313575c905fd0
+== 265
+SELECT * FROM (
+  (SELECT a FROM u1 UNION SELECT a FROM u2)
+  UNION ALL
+  SELECT a FROM u2
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+6ec18fd2327ddc89
+== 266
+-- UNION ALL only: no grouping anywhere, pushdown remains allowed.
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+16061d293e22e4f7
+== 267
+SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+9ee851bfc599cee7
+== 268
+ROLLBACK
+--
+a46081a556fda027
+== 269
+|--
 -- Test that LIMIT can be pushed to SORT through a subquery that just projects
 -- columns.  We check for that having happened by looking to see if EXPLAIN
 -- ANALYZE shows that a top-N sort was used.  We must suppress or filter away
@@ -1501,7 +1665,7 @@ drop function tattle(x int, y int)
 create table sq_limit (pk int primary key, c1 int, c2 int)
 --
 145af06e07815e23
-== 243
+== 270
 insert into sq_limit values
     (1, 1, 1),
     (2, 2, 2),
@@ -1513,7 +1677,7 @@ insert into sq_limit values
     (8, 4, 4)
 --
 9684f94a39cfab03
-== 244
+== 271
 create function explain_sq_limit() returns setof text language plpgsql as
 $$
 declare ln text;
@@ -1529,23 +1693,23 @@ end;
 $$
 --
 e1c4692a019211a3
-== 245
+== 272
 select * from explain_sq_limit()
 --
 e3e0650e26113d12
-== 246
+== 273
 select * from (select pk,c2 from sq_limit order by c1,pk) as x limit 3
 --
 026835e44272015b
-== 247
+== 274
 drop function explain_sq_limit()
 --
 cce5d4d04e13c639
-== 248
+== 275
 drop table sq_limit
 --
 01efdba8cb2995a2
-== 249
+== 276
 |--
 -- Ensure that backward scan direction isn't propagated into
 -- expression subqueries (bug #15336)
@@ -1554,25 +1718,25 @@ drop table sq_limit
 begin
 --
 b16b431979fc3e05
-== 250
+== 277
 declare c1 scroll cursor for
  select * from generate_series(1,4) i
   where i <> all (values (2),(3))
 --
 c62efb60997ee43e
-== 251
+== 278
 move forward all in c1
 --
 5460f87c3fc61c40
-== 252
+== 279
 fetch backward all in c1
 --
 8288712b9f752e9f
-== 253
+== 280
 commit
 --
 7bbcde9cfab6c79c
-== 254
+== 281
 |--
 -- Check that JsonConstructorExpr is treated as non-strict, and thus can be
 -- wrapped in a PlaceHolderVar
@@ -1581,28 +1745,28 @@ commit
 begin
 --
 b16b431979fc3e05
-== 255
+== 282
 create temp table json_tab (a int)
 --
 bf4f5b4f6f8b713d
-== 256
+== 283
 insert into json_tab values (1)
 --
 e09f8f99ebbcad25
-== 257
+== 284
 explain (verbose, costs off)
 select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false
 --
 7e8d19d4a1c94256
-== 258
+== 285
 select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false
 --
 53969677e170407a
-== 259
+== 286
 rollback
 --
 a46081a556fda027
-== 260
+== 287
 |--
 -- Verify that we correctly flatten cases involving a subquery output
 -- expression that doesn't need to be wrapped in a PlaceHolderVar
@@ -1616,7 +1780,7 @@ select relname::information_schema.sql_identifier as tname, * from
 where tname = 'tenk1' and attnum = 1
 --
 4eda819ad07652d4
-== 261
+== 288
 select tname, attname from (
 select relname::information_schema.sql_identifier as tname, * from
   (select * from pg_class c) ss1) ss2
@@ -1624,7 +1788,7 @@ select relname::information_schema.sql_identifier as tname, * from
 where tname = 'tenk1' and attnum = 1
 --
 22a8a063743e8b8c
-== 262
+== 289
 -- Check behavior when there's a lateral reference in the output expression
 explain (verbose, costs off)
 select t1.ten, sum(x) from
@@ -1635,7 +1799,7 @@ group by t1.ten
 order by t1.ten
 --
 9399f65920e77c21
-== 263
+== 290
 select t1.ten, sum(x) from
   tenk1 t1 left join lateral (
     select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
@@ -1644,7 +1808,7 @@ group by t1.ten
 order by t1.ten
 --
 31a90a88582e86bb
-== 264
+== 291
 explain (verbose, costs off)
 select t1.q1, x from
   int8_tbl t1 left join
@@ -1654,7 +1818,7 @@ select t1.q1, x from
 order by 1, 2
 --
 111f8080070c6d76
-== 265
+== 292
 select t1.q1, x from
   int8_tbl t1 left join
   (int8_tbl t2 left join
@@ -1663,7 +1827,7 @@ select t1.q1, x from
 order by 1, 2
 --
 b6f3d2870a3a8bd3
-== 266
+== 293
 -- strict expressions containing variables of rels under the same lowest
 -- nulling outer join can escape being wrapped
 explain (verbose, costs off)
@@ -1675,7 +1839,7 @@ select t1.q1, x from
 order by 1, 2
 --
 eaa037743aede8c3
-== 267
+== 294
 select t1.q1, x from
   int8_tbl t1 left join
   (int8_tbl t2 inner join
@@ -1684,7 +1848,7 @@ select t1.q1, x from
 order by 1, 2
 --
 95db272a2027befe
-== 268
+== 295
 -- otherwise we need to wrap the strict expressions
 explain (verbose, costs off)
 select t1.q1, x from
@@ -1695,7 +1859,7 @@ select t1.q1, x from
 order by 1, 2
 --
 7c4c637a3a16a8b3
-== 269
+== 296
 select t1.q1, x from
   int8_tbl t1 left join
   (int8_tbl t2 left join
@@ -1704,7 +1868,7 @@ select t1.q1, x from
 order by 1, 2
 --
 e43979f3d222f451
-== 270
+== 297
 -- lateral references for simple Vars can escape being wrapped if the
 -- referenced rel is under the same lowest nulling outer join
 explain (verbose, costs off)
@@ -1716,7 +1880,7 @@ select t1.q1, x from
 order by 1, 2
 --
 b1fe089801bc1f5a
-== 271
+== 298
 select t1.q1, x from
   int8_tbl t1 left join
   (int8_tbl t2 inner join
@@ -1725,7 +1889,7 @@ select t1.q1, x from
 order by 1, 2
 --
 4fb0b3891e84aeec
-== 272
+== 299
 -- otherwise we need to wrap the Vars
 explain (verbose, costs off)
 select t1.q1, x from
@@ -1736,7 +1900,7 @@ select t1.q1, x from
 order by 1, 2
 --
 0d6fb8a8b52979f7
-== 273
+== 300
 select t1.q1, x from
   int8_tbl t1 left join
   (int8_tbl t2 left join
@@ -1745,7 +1909,7 @@ select t1.q1, x from
 order by 1, 2
 --
 30f3f6f1763674f5
-== 274
+== 301
 -- lateral references for PHVs can also escape being wrapped if the
 -- referenced rel is under the same lowest nulling outer join
 explain (verbose, costs off)
@@ -1758,7 +1922,7 @@ select ss2.* from
 order by 1, 2, 3
 --
 ee59780c494fc1ed
-== 275
+== 302
 select ss2.* from
   int8_tbl t1 left join
   (int8_tbl t2 left join
@@ -1768,7 +1932,7 @@ select ss2.* from
 order by 1, 2, 3
 --
 b78a962ad04ea7f6
-== 276
+== 303
 -- otherwise we need to wrap the PHVs
 explain (verbose, costs off)
 select ss2.* from
@@ -1780,7 +1944,7 @@ select ss2.* from
 order by 1, 2, 3
 --
 393daa3e856e5307
-== 277
+== 304
 select ss2.* from
   int8_tbl t1 left join
   (int8_tbl t2 left join
@@ -1790,7 +1954,7 @@ select ss2.* from
 order by 1, 2, 3
 --
 24068b9da575e02a
-== 278
+== 305
 |--
 -- Tests for CTE inlining behavior
 |--
@@ -1801,48 +1965,48 @@ with x as (select * from (select f1 from subselect_tbl) ss)
 select * from x where f1 = 1
 --
 9f448b486713d1b2
-== 279
+== 306
 -- Explicitly request materialization
 explain (verbose, costs off)
 with x as materialized (select * from (select f1 from subselect_tbl) ss)
 select * from x where f1 = 1
 --
 a7e3d0cffd15c164
-== 280
+== 307
 -- Stable functions are safe to inline
 explain (verbose, costs off)
 with x as (select * from (select f1, now() from subselect_tbl) ss)
 select * from x where f1 = 1
 --
 189fe8a5de80972c
-== 281
+== 308
 -- Volatile functions prevent inlining
 explain (verbose, costs off)
 with x as (select * from (select f1, random() from subselect_tbl) ss)
 select * from x where f1 = 1
 --
 8502f7c3e0cd7098
-== 282
+== 309
 -- SELECT FOR UPDATE cannot be inlined
 explain (verbose, costs off)
 with x as (select * from (select f1 from subselect_tbl for update) ss)
 select * from x where f1 = 1
 --
 41d16f3be5017bc6
-== 283
+== 310
 -- Multiply-referenced CTEs are inlined only when requested
 explain (verbose, costs off)
 with x as (select * from (select f1, now() as n from subselect_tbl) ss)
 select * from x, x x2 where x.n = x2.n
 --
 686f150cb92a1364
-== 284
+== 311
 explain (verbose, costs off)
 with x as not materialized (select * from (select f1, now() as n from subselect_tbl) ss)
 select * from x, x x2 where x.n = x2.n
 --
 b4463187c0d3a116
-== 285
+== 312
 -- Multiply-referenced CTEs can't be inlined if they contain outer self-refs
 explain (verbose, costs off)
 with recursive x(a) as
@@ -1854,7 +2018,7 @@ with recursive x(a) as
 select * from x
 --
 ee960c4f26a95aaf
-== 286
+== 313
 with recursive x(a) as
   ((values ('a'), ('b'))
    union all
@@ -1864,7 +2028,7 @@ with recursive x(a) as
 select * from x
 --
 519c2b8b0025106a
-== 287
+== 314
 explain (verbose, costs off)
 with recursive x(a) as
   ((values ('a'), ('b'))
@@ -1875,7 +2039,7 @@ with recursive x(a) as
 select * from x
 --
 9b7cb3adc4c6a0e7
-== 288
+== 315
 with recursive x(a) as
   ((values ('a'), ('b'))
    union all
@@ -1885,20 +2049,20 @@ with recursive x(a) as
 select * from x
 --
 fefa37994f032db3
-== 289
+== 316
 -- Check handling of outer references
 explain (verbose, costs off)
 with x as (select * from int4_tbl)
 select * from (with y as (select * from x) select * from y) ss
 --
 ebbe9eefd9b04b6d
-== 290
+== 317
 explain (verbose, costs off)
 with x as materialized (select * from int4_tbl)
 select * from (with y as (select * from x) select * from y) ss
 --
 507c18119c57bee0
-== 291
+== 318
 -- Ensure that we inline the correct CTE when there are
 -- multiple CTEs with the same name
 explain (verbose, costs off)
@@ -1906,20 +2070,20 @@ with x as (select 1 as y)
 select * from (with x as (select 2 as y) select * from x) ss
 --
 0763c99bbe2b26fe
-== 292
+== 319
 -- Row marks are not pushed into CTEs
 explain (verbose, costs off)
 with x as (select * from subselect_tbl)
 select * from x for update
 --
 6e0aa28f52d149c8
-== 293
+== 320
 -- Pull up direct-correlated ANY_SUBLINKs
 explain (costs off)
 select * from tenk1 A where hundred in (select hundred from tenk2 B where B.odd = A.odd)
 --
 e613c9f6838e6581
-== 294
+== 321
 explain (costs off)
 select * from tenk1 A where exists
 (select 1 from tenk2 B
@@ -1927,7 +2091,7 @@ where A.hundred in (select C.hundred FROM tenk2 C
 WHERE c.odd = b.odd))
 --
 2cc2486cc5cfaa13
-== 295
+== 322
 -- we should only try to pull up the sublink into RHS of a left join
 -- but a.hundred is not available.
 explain (costs off)
@@ -1935,7 +2099,7 @@ SELECT * FROM tenk1 A LEFT JOIN tenk2 B
 ON A.hundred in (SELECT c.hundred FROM tenk2 C WHERE c.odd = b.odd)
 --
 cd1bc284d4d41866
-== 296
+== 323
 -- we should only try to pull up the sublink into RHS of a left join
 -- but a.odd is not available for this.
 explain (costs off)
@@ -1943,14 +2107,14 @@ SELECT * FROM tenk1 A LEFT JOIN tenk2 B
 ON B.hundred in (SELECT c.hundred FROM tenk2 C WHERE c.odd = a.odd)
 --
 e1479e2918237c27
-== 297
+== 324
 -- should be able to pull up since all the references are available.
 explain (costs off)
 SELECT * FROM tenk1 A LEFT JOIN tenk2 B
 ON B.hundred in (SELECT c.hundred FROM tenk2 C WHERE c.odd = b.odd)
 --
 829b0be76103aebe
-== 298
+== 325
 -- we can pull up the sublink into the inner JoinExpr.
 explain (costs off)
 SELECT * FROM tenk1 A INNER JOIN tenk2 B
@@ -1958,14 +2122,14 @@ ON A.hundred in (SELECT c.hundred FROM tenk2 C WHERE c.odd = b.odd)
 WHERE a.thousand < 750
 --
 8d4e0c01826439c8
-== 299
+== 326
 -- we can pull up the aggregate sublink into RHS of a left join.
 explain (costs off)
 SELECT * FROM tenk1 A LEFT JOIN tenk2 B
 ON B.hundred in (SELECT min(c.hundred) FROM tenk2 C WHERE c.odd = b.odd)
 --
 b8218980d871933a
-== 300
+== 327
 |--
 -- Test VALUES to ARRAY (VtA) transformation
 |--
@@ -1976,7 +2140,7 @@ SELECT * FROM onek, (VALUES('RFAAAA'), ('VJAAAA')) AS v (i)
   WHERE onek.stringu1 = v.i
 --
 45c332f7c28c4ace
-== 301
+== 328
 -- VtA transformation for a composite argument is not supported
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
@@ -1984,68 +2148,68 @@ SELECT * FROM onek
   ORDER BY unique1
 --
 eee8b887b17c3e5c
-== 302
+== 329
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
     WHERE unique1 IN (VALUES(10000), (2), (389), (1000), (2000), (10029))
     ORDER BY unique1
 --
 c548334220eef246
-== 303
+== 330
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
     WHERE unique1 IN (VALUES(1200), (1))
 --
 fce9d4565f4da971
-== 304
+== 331
 -- Recursive evaluation of constant queries is not yet supported
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
   WHERE unique1 IN (SELECT x * x FROM (VALUES(1200), (1)) AS x(x))
 --
 df372cf3a35675e7
-== 305
+== 332
 EXPLAIN (COSTS OFF)
 SELECT unique1, stringu1 FROM onek WHERE stringu1::name IN (VALUES('RFAAAA'), ('VJAAAA'))
 --
 65e39579c49c5f59
-== 306
+== 333
 EXPLAIN (COSTS OFF)
 SELECT unique1, stringu1 FROM onek WHERE stringu1::text IN (VALUES('RFAAAA'), ('VJAAAA'))
 --
 184a6c4263395f05
-== 307
+== 334
 EXPLAIN (COSTS OFF)
 SELECT * from onek WHERE unique1 in (VALUES(1200::bigint), (1))
 --
 fce9d4565f4da971
-== 308
+== 335
 -- VtA shouldn't depend on the side of the join probing with the VALUES expression.
 EXPLAIN (COSTS OFF)
 SELECT c.unique1,c.ten FROM tenk1 c JOIN onek a USING (ten)
 WHERE a.ten IN (VALUES (1), (2))
 --
 52257669e91fc0b2
-== 309
+== 336
 EXPLAIN (COSTS OFF)
 SELECT c.unique1,c.ten FROM tenk1 c JOIN onek a USING (ten)
 WHERE c.ten IN (VALUES (1), (2))
 --
 1b0603e1bc395444
-== 310
+== 337
 -- Constant expressions are simplified
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE sin(two ) +four IN (VALUES (sin(0.5)), (2))
 --
 c292a42ca27cef7f
-== 311
+== 338
 EXPLAIN (COSTS OFF)
 
 -- VtA allows NULLs in the list
 SELECT ten FROM onek WHERE sin(two)+four IN (VALUES (sin(0.5)), (NULL), (2))
 --
 c292a42ca27cef7f
-== 312
+== 339
 -- VtA is supported for custom plans where params are substituted with
 -- constants.  VtA is not supported with generic plans where params prevent
 -- us from building a constant array.
@@ -2053,61 +2217,61 @@ PREPARE test (int, numeric, text) AS
   SELECT ten FROM onek WHERE sin(two) * four / ($3::real) IN (VALUES (sin($2)), (2), ($1))
 --
 51c37f65bbecff38
-== 313
+== 340
 EXPLAIN (COSTS OFF) EXECUTE test(42, 3.14, '-1.5')
 --
 0319c72fc10ae0af
-== 314
+== 341
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, NULL)
 --
 0319c72fc10ae0af
-== 315
+== 342
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')
 --
 0319c72fc10ae0af
-== 316
+== 343
 SET plan_cache_mode = 'force_generic_plan'
 --
 4065ab667fbb5013
-== 317
+== 344
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')
 --
 0319c72fc10ae0af
-== 318
+== 345
 RESET plan_cache_mode
 --
 48ff8d4a7f31e4c6
-== 319
+== 346
 --  VtA doesn't support LIMIT, OFFSET, and ORDER BY clauses
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) OFFSET 1)
 --
 6a870d59f3f34289
-== 320
+== 347
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) ORDER BY 1)
 --
 4474b548c9e10cbc
-== 321
+== 348
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) LIMIT 1)
 --
 6a870d59f3f34289
-== 322
+== 349
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t
 WHERE unique1 IN (VALUES (0), ((2 IN (SELECT unique2 FROM onek c
   WHERE c.unique2 = t.unique1))::integer))
 --
 94bd18b49cff1359
-== 323
+== 350
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t
 WHERE unique1 IN (VALUES (0), ((2 IN (SELECT unique2 FROM onek c
   WHERE c.unique2 IN (VALUES (sin(0.5)), (2))))::integer))
 --
 1347fcfed9f3a96a
-== 324
+== 351
 -- VtA is not allowed with subqueries
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), ((2 IN
@@ -2115,18 +2279,18 @@ SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), ((2 IN
 )
 --
 530e65f9025a7a76
-== 325
+== 352
 -- VtA is not allowed with non-constant expressions
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), (unique2))
 --
 b2b6da941403a73a
-== 326
+== 353
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek t1, lateral (SELECT * FROM onek t2 WHERE t2.ten IN (values (t1.ten), (1)))
 --
 17e27caaf3938d3c
-== 327
+== 354
 -- VtA causes the whole expression to be evaluated as a constant
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t WHERE 1.0::integer IN ((VALUES (1), (3)))

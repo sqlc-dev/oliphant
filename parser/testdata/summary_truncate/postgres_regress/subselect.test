@@ -2447,7 +2447,7 @@ FUNCTION: name="nextval" function="nextval" schema="" ctx=Call
 FUNCTION: name="nextval" function="nextval" schema="" ctx=Call
 FILTER: schema="" table="" column="ten"
 STMT: SelectStmt
-TRUNCATED: "SELECT * FROM (SELECT DISTINCT ten FROM tenk1) ss WHERE ten < (10 + nextval('ts1')) ORDER BY 1"
+TRUNCATED: "SELECT * FROM (SELECT DISTINCT ten FROM tenk1) ss WHERE ten < 10 + nextval('ts1') ORDER BY 1"
 == 224
 -- truncate_limit: 100
 select nextval('ts1')
@@ -2672,6 +2672,292 @@ TRUNCATED: "DROP FUNCTION tattle(x int, y int)"
 == 242
 -- truncate_limit: 100
 |--
+-- check that an upper-level qual is not pushed down if its operator is from a
+-- different btree opfamily than the subquery's grouping eqop
+|--
+BEGIN
+--
+STMT: TransactionStmt
+TRUNCATED: "BEGIN"
+== 243
+-- truncate_limit: 100
+CREATE TYPE t_rec AS (x numeric)
+--
+STMT: CompositeTypeStmt
+TRUNCATED: "CREATE TYPE t_rec AS (x numeric)"
+== 244
+-- truncate_limit: 100
+CREATE TEMP TABLE pdt (id int, a t_rec)
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=DDL
+STMT: CreateStmt
+TRUNCATED: "CREATE TEMPORARY TABLE pdt (id int, a t_rec)"
+== 245
+-- truncate_limit: 100
+INSERT INTO pdt VALUES
+  (1, ROW(1.00)::t_rec),
+  (2, ROW(1.0)::t_rec),
+  (3, ROW(2)::t_rec)
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=DML
+STMT: InsertStmt
+STMT: SelectStmt
+TRUNCATED: "INSERT INTO pdt VALUES (1, ROW(1.00)::t_rec), (2, ROW(1.0)::t_rec), (3, ROW(2)::t_rec)"
+== 246
+-- truncate_limit: 100
+-- DISTINCT ON: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s WHERE ..."
+== 247
+-- truncate_limit: 100
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s WHERE a *= ROW(1.0)::t_rec"
+== 248
+-- truncate_limit: 100
+-- Window function PARTITION BY: conflict, qual stays outside the WindowAgg
+EXPLAIN (COSTS OFF)
+SELECT * FROM (
+  SELECT id, a, count(*) OVER (PARTITION BY a) AS cnt FROM pdt
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT id, a, count(*) OVER (PARTITION BY a) AS cnt FROM pdt) ..."
+== 249
+-- truncate_limit: 100
+SELECT * FROM (
+  SELECT id, a, count(*) OVER (PARTITION BY a) AS cnt FROM pdt
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM (SELECT ... FROM pdt) s WHERE a *= ROW(1.0)::t_rec"
+== 250
+-- truncate_limit: 100
+-- Plain DISTINCT: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW(1.0)::t_rec"
+== 251
+-- truncate_limit: 100
+SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW(1.0)::t_rec"
+== 252
+-- truncate_limit: 100
+-- Positive: compatible opfamily, safe to push past the grouping
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a = ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s WHERE ..."
+== 253
+-- truncate_limit: 100
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a = ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s WHERE a = ROW(1.0)::t_rec"
+== 254
+-- truncate_limit: 100
+-- Set operations: any operation other than UNION ALL groups rows by equality,
+-- so the same opfamily-mismatch rules apply.
+CREATE TEMP TABLE u1 (a t_rec)
+--
+TABLE: name="u1" schema="" table="u1" ctx=DDL
+STMT: CreateStmt
+TRUNCATED: "CREATE TEMPORARY TABLE u1 (a t_rec)"
+== 255
+-- truncate_limit: 100
+CREATE TEMP TABLE u2 (a t_rec)
+--
+TABLE: name="u2" schema="" table="u2" ctx=DDL
+STMT: CreateStmt
+TRUNCATED: "CREATE TEMPORARY TABLE u2 (a t_rec)"
+== 256
+-- truncate_limit: 100
+INSERT INTO u1 VALUES (ROW(1.00)::t_rec), (ROW(1.0)::t_rec)
+--
+TABLE: name="u1" schema="" table="u1" ctx=DML
+STMT: InsertStmt
+STMT: SelectStmt
+TRUNCATED: "INSERT INTO u1 VALUES (ROW(1.00)::t_rec), (ROW(1.0)::t_rec)"
+== 257
+-- truncate_limit: 100
+INSERT INTO u2 VALUES (ROW(1.0)::t_rec)
+--
+TABLE: name="u2" schema="" table="u2" ctx=DML
+STMT: InsertStmt
+STMT: SelectStmt
+TRUNCATED: "INSERT INTO u2 VALUES (ROW(1.0)::t_rec)"
+== 258
+-- truncate_limit: 100
+-- UNION: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s WHERE a *= ROW(1.0)..."
+== 259
+-- truncate_limit: 100
+SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s WHERE a *= ROW(1.0)::t_rec"
+== 260
+-- truncate_limit: 100
+-- INTERSECT: same
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s WHERE a *= ROW(..."
+== 261
+-- truncate_limit: 100
+SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s WHERE a *= ROW(1.0)::t_rec"
+== 262
+-- truncate_limit: 100
+-- INTERSECT ALL: still groups
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s WHERE a *= ..."
+== 263
+-- truncate_limit: 100
+SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s WHERE a *= ROW(1.0)::t_rec"
+== 264
+-- truncate_limit: 100
+-- UNION ALL of (UNION ...): an inner grouping node still exposes the
+-- conflict to a qual pushed down through the outer UNION ALL.
+EXPLAIN (COSTS OFF)
+SELECT * FROM (
+  (SELECT a FROM u1 UNION SELECT a FROM u2)
+  UNION ALL
+  SELECT a FROM u2
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM ((SELECT a FROM u1 UNION SELECT a FROM u2) UNION ALL SELECT a F..."
+== 265
+-- truncate_limit: 100
+SELECT * FROM (
+  (SELECT a FROM u1 UNION SELECT a FROM u2)
+  UNION ALL
+  SELECT a FROM u2
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM ((SELECT a FROM u1 UNION SELECT a FROM u2) UNION ALL SELECT a FROM u2) s WHERE ..."
+== 266
+-- truncate_limit: 100
+-- UNION ALL only: no grouping anywhere, pushdown remains allowed.
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s WHERE a *= ROW(..."
+== 267
+-- truncate_limit: 100
+SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s WHERE a *= ROW(1.0)::t_rec"
+== 268
+-- truncate_limit: 100
+ROLLBACK
+--
+STMT: TransactionStmt
+TRUNCATED: "ROLLBACK"
+== 269
+-- truncate_limit: 100
+|--
 -- Test that LIMIT can be pushed to SORT through a subquery that just projects
 -- columns.  We check for that having happened by looking to see if EXPLAIN
 -- ANALYZE shows that a top-N sort was used.  We must suppress or filter away
@@ -2682,7 +2968,7 @@ create table sq_limit (pk int primary key, c1 int, c2 int)
 TABLE: name="sq_limit" schema="" table="sq_limit" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE sq_limit (pk int PRIMARY KEY, c1 int, c2 int)"
-== 243
+== 270
 -- truncate_limit: 100
 insert into sq_limit values
     (1, 1, 1),
@@ -2698,7 +2984,7 @@ TABLE: name="sq_limit" schema="" table="sq_limit" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO sq_limit VALUES (...)"
-== 244
+== 271
 -- truncate_limit: 100
 create function explain_sq_limit() returns setof text language plpgsql as
 $$
@@ -2717,35 +3003,35 @@ $$
 FUNCTION: name="explain_sq_limit" function="explain_sq_limit" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION explain_sq_limit() RETURNS SETOF text LANGUAGE plpgsql AS $$\ndeclare ln text;\nbeg..."
-== 245
+== 272
 -- truncate_limit: 100
 select * from explain_sq_limit()
 --
 FUNCTION: name="explain_sq_limit" function="explain_sq_limit" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM explain_sq_limit()"
-== 246
+== 273
 -- truncate_limit: 100
 select * from (select pk,c2 from sq_limit order by c1,pk) as x limit 3
 --
 TABLE: name="sq_limit" schema="" table="sq_limit" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT pk, c2 FROM sq_limit ORDER BY c1, pk) x LIMIT 3"
-== 247
+== 274
 -- truncate_limit: 100
 drop function explain_sq_limit()
 --
 FUNCTION: name="explain_sq_limit" function="explain_sq_limit" schema="" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP FUNCTION explain_sq_limit()"
-== 248
+== 275
 -- truncate_limit: 100
 drop table sq_limit
 --
 TABLE: name="sq_limit" schema="" table="sq_limit" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE sq_limit"
-== 249
+== 276
 -- truncate_limit: 100
 |--
 -- Ensure that backward scan direction isn't propagated into
@@ -2756,7 +3042,7 @@ begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 250
+== 277
 -- truncate_limit: 100
 declare c1 scroll cursor for
  select * from generate_series(1,4) i
@@ -2764,25 +3050,25 @@ declare c1 scroll cursor for
 --
 STMT: DeclareCursorStmt
 TRUNCATED: "DECLARE c1 SCROLL CURSOR FOR SELECT * FROM generate_series(1, 4) i WHERE i <> ALL (VALUES (2), (3))"
-== 251
+== 278
 -- truncate_limit: 100
 move forward all in c1
 --
 STMT: FetchStmt
 TRUNCATED: "MOVE ALL c1"
-== 252
+== 279
 -- truncate_limit: 100
 fetch backward all in c1
 --
 STMT: FetchStmt
 TRUNCATED: "FETCH BACKWARD ALL c1"
-== 253
+== 280
 -- truncate_limit: 100
 commit
 --
 STMT: TransactionStmt
 TRUNCATED: "COMMIT"
-== 254
+== 281
 -- truncate_limit: 100
 |--
 -- Check that JsonConstructorExpr is treated as non-strict, and thus can be
@@ -2793,14 +3079,14 @@ begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 255
+== 282
 -- truncate_limit: 100
 create temp table json_tab (a int)
 --
 TABLE: name="json_tab" schema="" table="json_tab" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE json_tab (a int)"
-== 256
+== 283
 -- truncate_limit: 100
 insert into json_tab values (1)
 --
@@ -2808,7 +3094,7 @@ TABLE: name="json_tab" schema="" table="json_tab" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO json_tab VALUES (1)"
-== 257
+== 284
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false
@@ -2820,7 +3106,7 @@ ALIAS: "t2"="json_tab"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM json_tab t1 LEFT JOIN (SELECT JSON_ARRAY(1, a) FROM js..."
-== 258
+== 285
 -- truncate_limit: 100
 select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false
 --
@@ -2830,13 +3116,13 @@ ALIAS: "t1"="json_tab"
 ALIAS: "t2"="json_tab"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM json_tab t1 LEFT JOIN (SELECT JSON_ARRAY(1, a) FROM json_tab t2) s ON false"
-== 259
+== 286
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 260
+== 287
 -- truncate_limit: 100
 |--
 -- Verify that we correctly flatten cases involving a subquery output
@@ -2859,7 +3145,7 @@ FILTER: schema="" table="" column="attnum"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT tname, attname FROM (SELECT relname::information_schema.sql_identifier..."
-== 261
+== 288
 -- truncate_limit: 100
 select tname, attname from (
 select relname::information_schema.sql_identifier as tname, * from
@@ -2875,7 +3161,7 @@ FILTER: schema="" table="" column="tname"
 FILTER: schema="" table="" column="attnum"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (SELECT ... FROM (SELECT * FROM pg_class c) ss1) ss2 RIGHT JOIN pg_attribute a ON..."
-== 262
+== 289
 -- truncate_limit: 100
 -- Check behavior when there's a lateral reference in the output expression
 explain (verbose, costs off)
@@ -2894,7 +3180,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.ten, sum(x) FROM tenk1 t1 LEFT JOIN LATERAL (SELECT t1.ten..."
-== 263
+== 290
 -- truncate_limit: 100
 select t1.ten, sum(x) from
   tenk1 t1 left join lateral (
@@ -2910,7 +3196,7 @@ ALIAS: "t2"="tenk1"
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM tenk1 t1 LEFT JOIN LATERAL (SELECT ... FROM tenk1 t2) ss ON t1.unique1 = ss.fivet..."
-== 264
+== 291
 -- truncate_limit: 100
 explain (verbose, costs off)
 select t1.q1, x from
@@ -2929,7 +3215,7 @@ ALIAS: "t3"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.q1, x FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN LA..."
-== 265
+== 292
 -- truncate_limit: 100
 select t1.q1, x from
   int8_tbl t1 left join
@@ -2946,7 +3232,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN LATERAL (SELECT ... FROM int8_tbl t3..."
-== 266
+== 293
 -- truncate_limit: 100
 -- strict expressions containing variables of rels under the same lowest
 -- nulling outer join can escape being wrapped
@@ -2967,7 +3253,7 @@ ALIAS: "t3"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.q1, x FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN LATERAL..."
-== 267
+== 294
 -- truncate_limit: 100
 select t1.q1, x from
   int8_tbl t1 left join
@@ -2984,7 +3270,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN LATERAL (SELECT ... FROM int8_tbl t3) t3 ..."
-== 268
+== 295
 -- truncate_limit: 100
 -- otherwise we need to wrap the strict expressions
 explain (verbose, costs off)
@@ -3004,7 +3290,7 @@ ALIAS: "t3"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.q1, x FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN LA..."
-== 269
+== 296
 -- truncate_limit: 100
 select t1.q1, x from
   int8_tbl t1 left join
@@ -3021,7 +3307,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN LATERAL (SELECT ... FROM int8_tbl t3..."
-== 270
+== 297
 -- truncate_limit: 100
 -- lateral references for simple Vars can escape being wrapped if the
 -- referenced rel is under the same lowest nulling outer join
@@ -3042,7 +3328,7 @@ ALIAS: "t3"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.q1, x FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN LATERAL..."
-== 271
+== 298
 -- truncate_limit: 100
 select t1.q1, x from
   int8_tbl t1 left join
@@ -3059,7 +3345,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN LATERAL (SELECT ... FROM int8_tbl t3) ss ..."
-== 272
+== 299
 -- truncate_limit: 100
 -- otherwise we need to wrap the Vars
 explain (verbose, costs off)
@@ -3079,7 +3365,7 @@ ALIAS: "t3"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.q1, x FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN LA..."
-== 273
+== 300
 -- truncate_limit: 100
 select t1.q1, x from
   int8_tbl t1 left join
@@ -3096,7 +3382,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN LATERAL (SELECT ... FROM int8_tbl t3..."
-== 274
+== 301
 -- truncate_limit: 100
 -- lateral references for PHVs can also escape being wrapped if the
 -- referenced rel is under the same lowest nulling outer join
@@ -3120,7 +3406,7 @@ ALIAS: "t4"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT ss2.* FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN (SELE..."
-== 275
+== 302
 -- truncate_limit: 100
 select ss2.* from
   int8_tbl t1 left join
@@ -3140,7 +3426,7 @@ ALIAS: "t3"="int8_tbl"
 ALIAS: "t4"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN (SELECT ... FROM int8_tbl t3) ss1 ON..."
-== 276
+== 303
 -- truncate_limit: 100
 -- otherwise we need to wrap the PHVs
 explain (verbose, costs off)
@@ -3163,7 +3449,7 @@ ALIAS: "t4"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT ss2.* FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN (SELE..."
-== 277
+== 304
 -- truncate_limit: 100
 select ss2.* from
   int8_tbl t1 left join
@@ -3183,7 +3469,7 @@ ALIAS: "t3"="int8_tbl"
 ALIAS: "t4"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN (SELECT ... FROM int8_tbl t3) ss1 ON..."
-== 278
+== 305
 -- truncate_limit: 100
 |--
 -- Tests for CTE inlining behavior
@@ -3200,7 +3486,7 @@ FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH x AS (SELECT * FROM (SELECT f1 FROM subselect_tbl) ss) SELECT *..."
-== 279
+== 306
 -- truncate_limit: 100
 -- Explicitly request materialization
 explain (verbose, costs off)
@@ -3213,7 +3499,7 @@ FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH x AS MATERIALIZED (SELECT * FROM (SELECT f1 FROM subselect_tbl)..."
-== 280
+== 307
 -- truncate_limit: 100
 -- Stable functions are safe to inline
 explain (verbose, costs off)
@@ -3227,7 +3513,7 @@ FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH x AS (SELECT * FROM (SELECT f1, now() FROM subselect_tbl) ss) S..."
-== 281
+== 308
 -- truncate_limit: 100
 -- Volatile functions prevent inlining
 explain (verbose, costs off)
@@ -3241,7 +3527,7 @@ FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH x AS (SELECT * FROM (SELECT f1, random() FROM subselect_tbl) ss..."
-== 282
+== 309
 -- truncate_limit: 100
 -- SELECT FOR UPDATE cannot be inlined
 explain (verbose, costs off)
@@ -3254,7 +3540,7 @@ FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH x AS (SELECT * FROM (SELECT f1 FROM subselect_tbl FOR UPDATE) s..."
-== 283
+== 310
 -- truncate_limit: 100
 -- Multiply-referenced CTEs are inlined only when requested
 explain (verbose, costs off)
@@ -3270,7 +3556,7 @@ FILTER: schema="" table="x2" column="n"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH x AS (SELECT * FROM (SELECT f1, now() AS n FROM subselect_tbl) ..."
-== 284
+== 311
 -- truncate_limit: 100
 explain (verbose, costs off)
 with x as not materialized (select * from (select f1, now() as n from subselect_tbl) ss)
@@ -3285,7 +3571,7 @@ FILTER: schema="" table="x2" column="n"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH x AS NOT MATERIALIZED (SELECT * FROM (SELECT f1, now() AS n FRO..."
-== 285
+== 312
 -- truncate_limit: 100
 -- Multiply-referenced CTEs can't be inlined if they contain outer self-refs
 explain (verbose, costs off)
@@ -3307,7 +3593,7 @@ FILTER: schema="" table="z1" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH RECURSIVE x(a) AS (VALUES ('a'), ('b') UNION ALL (WITH z AS NOT..."
-== 286
+== 313
 -- truncate_limit: 100
 with recursive x(a) as
   ((values ('a'), ('b'))
@@ -3326,7 +3612,7 @@ FILTER: schema="" table="z" column="a"
 FILTER: schema="" table="z1" column="a"
 STMT: SelectStmt
 TRUNCATED: "WITH RECURSIVE x(a) AS (...) SELECT * FROM x"
-== 287
+== 314
 -- truncate_limit: 100
 explain (verbose, costs off)
 with recursive x(a) as
@@ -3346,7 +3632,7 @@ FILTER: schema="" table="z" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH RECURSIVE x(a) AS (VALUES ('a'), ('b') UNION ALL (WITH z AS NOT..."
-== 288
+== 315
 -- truncate_limit: 100
 with recursive x(a) as
   ((values ('a'), ('b'))
@@ -3364,7 +3650,7 @@ FILTER: schema="" table="z" column="a"
 FILTER: schema="" table="z" column="a"
 STMT: SelectStmt
 TRUNCATED: "WITH RECURSIVE x(a) AS (...) SELECT * FROM x"
-== 289
+== 316
 -- truncate_limit: 100
 -- Check handling of outer references
 explain (verbose, costs off)
@@ -3372,24 +3658,24 @@ with x as (select * from int4_tbl)
 select * from (with y as (select * from x) select * from y) ss
 --
 TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
-CTE: "y"
 CTE: "x"
+CTE: "y"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH x AS (SELECT * FROM int4_tbl) SELECT * FROM (WITH y AS (SELECT ..."
-== 290
+== 317
 -- truncate_limit: 100
 explain (verbose, costs off)
 with x as materialized (select * from int4_tbl)
 select * from (with y as (select * from x) select * from y) ss
 --
 TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
-CTE: "y"
 CTE: "x"
+CTE: "y"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH x AS MATERIALIZED (SELECT * FROM int4_tbl) SELECT * FROM (WITH ..."
-== 291
+== 318
 -- truncate_limit: 100
 -- Ensure that we inline the correct CTE when there are
 -- multiple CTEs with the same name
@@ -3402,7 +3688,7 @@ CTE: "x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH x AS (SELECT 1 AS y) SELECT * FROM (WITH x AS (SELECT 2 AS y) S..."
-== 292
+== 319
 -- truncate_limit: 100
 -- Row marks are not pushed into CTEs
 explain (verbose, costs off)
@@ -3414,7 +3700,7 @@ CTE: "x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH x AS (SELECT * FROM subselect_tbl) SELECT * FROM x FOR UPDATE"
-== 293
+== 320
 -- truncate_limit: 100
 -- Pull up direct-correlated ANY_SUBLINKs
 explain (costs off)
@@ -3430,7 +3716,7 @@ FILTER: schema="" table="a" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a WHERE hundred IN (SELECT hundred FROM tenk2 b WHERE b.o..."
-== 294
+== 321
 -- truncate_limit: 100
 explain (costs off)
 select * from tenk1 A where exists
@@ -3450,7 +3736,7 @@ FILTER: schema="" table="b" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a WHERE EXISTS (SELECT 1 FROM tenk2 b WHERE a.hundred IN ..."
-== 295
+== 322
 -- truncate_limit: 100
 -- we should only try to pull up the sublink into RHS of a left join
 -- but a.hundred is not available.
@@ -3469,7 +3755,7 @@ FILTER: schema="" table="b" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a LEFT JOIN tenk2 b ON a.hundred IN (SELECT c.hundred FRO..."
-== 296
+== 323
 -- truncate_limit: 100
 -- we should only try to pull up the sublink into RHS of a left join
 -- but a.odd is not available for this.
@@ -3488,7 +3774,7 @@ FILTER: schema="" table="a" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a LEFT JOIN tenk2 b ON b.hundred IN (SELECT c.hundred FRO..."
-== 297
+== 324
 -- truncate_limit: 100
 -- should be able to pull up since all the references are available.
 explain (costs off)
@@ -3506,7 +3792,7 @@ FILTER: schema="" table="b" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a LEFT JOIN tenk2 b ON b.hundred IN (SELECT c.hundred FRO..."
-== 298
+== 325
 -- truncate_limit: 100
 -- we can pull up the sublink into the inner JoinExpr.
 explain (costs off)
@@ -3526,7 +3812,7 @@ FILTER: schema="" table="b" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk2 b ON a.hundred IN (SELECT c.hundred FROM ten..."
-== 299
+== 326
 -- truncate_limit: 100
 -- we can pull up the aggregate sublink into RHS of a left join.
 explain (costs off)
@@ -3545,7 +3831,7 @@ FILTER: schema="" table="b" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a LEFT JOIN tenk2 b ON b.hundred IN (SELECT min(c.hundred..."
-== 300
+== 327
 -- truncate_limit: 100
 |--
 -- Test VALUES to ARRAY (VtA) transformation
@@ -3562,7 +3848,7 @@ FILTER: schema="" table="v" column="i"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM onek, (VALUES ('RFAAAA'), ('VJAAAA')) v(i) WHERE onek.stringu1 ..."
-== 301
+== 328
 -- truncate_limit: 100
 -- VtA transformation for a composite argument is not supported
 EXPLAIN (COSTS OFF)
@@ -3576,7 +3862,7 @@ FILTER: schema="" table="" column="ten"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM onek WHERE (unique1, ten) IN (VALUES (1, 1), (20, 0), (99, 9), ..."
-== 302
+== 329
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
@@ -3588,7 +3874,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM onek WHERE unique1 IN (VALUES (10000), (2), (389), (1000), (200..."
-== 303
+== 330
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
@@ -3599,7 +3885,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM onek WHERE unique1 IN (VALUES (1200), (1))"
-== 304
+== 331
 -- truncate_limit: 100
 -- Recursive evaluation of constant queries is not yet supported
 EXPLAIN (COSTS OFF)
@@ -3611,7 +3897,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM onek WHERE unique1 IN (SELECT x * x FROM (VALUES (1200), (1)) x..."
-== 305
+== 332
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT unique1, stringu1 FROM onek WHERE stringu1::name IN (VALUES('RFAAAA'), ('VJAAAA'))
@@ -3621,7 +3907,7 @@ FILTER: schema="" table="" column="stringu1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique1, stringu1 FROM onek WHERE stringu1::name IN (VALUES ('RFAAAA')..."
-== 306
+== 333
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT unique1, stringu1 FROM onek WHERE stringu1::text IN (VALUES('RFAAAA'), ('VJAAAA'))
@@ -3631,7 +3917,7 @@ FILTER: schema="" table="" column="stringu1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique1, stringu1 FROM onek WHERE stringu1::text IN (VALUES ('RFAAAA')..."
-== 307
+== 334
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT * from onek WHERE unique1 in (VALUES(1200::bigint), (1))
@@ -3641,7 +3927,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM onek WHERE unique1 IN (VALUES (1200::bigint), (1))"
-== 308
+== 335
 -- truncate_limit: 100
 -- VtA shouldn't depend on the side of the join probing with the VALUES expression.
 EXPLAIN (COSTS OFF)
@@ -3656,7 +3942,7 @@ FILTER: schema="" table="a" column="ten"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT c.unique1, c.ten FROM tenk1 c JOIN onek a USING (ten) WHERE a.ten IN (..."
-== 309
+== 336
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT c.unique1,c.ten FROM tenk1 c JOIN onek a USING (ten)
@@ -3670,7 +3956,7 @@ FILTER: schema="" table="c" column="ten"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT c.unique1, c.ten FROM tenk1 c JOIN onek a USING (ten) WHERE c.ten IN (..."
-== 310
+== 337
 -- truncate_limit: 100
 -- Constant expressions are simplified
 EXPLAIN (COSTS OFF)
@@ -3685,7 +3971,7 @@ FILTER: schema="" table="" column="four"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek WHERE sin(two) + four IN (VALUES (sin(0.5)), (2))"
-== 311
+== 338
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 
@@ -3701,7 +3987,7 @@ FILTER: schema="" table="" column="four"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek WHERE sin(two) + four IN (VALUES (sin(0.5)), (NULL), (2))"
-== 312
+== 339
 -- truncate_limit: 100
 -- VtA is supported for custom plans where params are substituted with
 -- constants.  VtA is not supported with generic plans where params prevent
@@ -3717,48 +4003,48 @@ FILTER: schema="" table="" column="two"
 FILTER: schema="" table="" column="four"
 STMT: PrepareStmt
 STMT: SelectStmt
-TRUNCATED: "PREPARE test(int, numeric, text) AS SELECT ten FROM onek WHERE (sin(two) * four) / $3::real IN (V..."
-== 313
+TRUNCATED: "PREPARE test(int, numeric, text) AS SELECT ten FROM onek WHERE sin(two) * four / $3::real IN (VAL..."
+== 340
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF) EXECUTE test(42, 3.14, '-1.5')
 --
 STMT: ExplainStmt
 STMT: ExecuteStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) EXECUTE test(42, 3.14, '-1.5')"
-== 314
+== 341
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, NULL)
 --
 STMT: ExplainStmt
 STMT: ExecuteStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, NULL)"
-== 315
+== 342
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')
 --
 STMT: ExplainStmt
 STMT: ExecuteStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')"
-== 316
+== 343
 -- truncate_limit: 100
 SET plan_cache_mode = 'force_generic_plan'
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET plan_cache_mode TO force_generic_plan"
-== 317
+== 344
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')
 --
 STMT: ExplainStmt
 STMT: ExecuteStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')"
-== 318
+== 345
 -- truncate_limit: 100
 RESET plan_cache_mode
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET plan_cache_mode"
-== 319
+== 346
 -- truncate_limit: 100
 --  VtA doesn't support LIMIT, OFFSET, and ORDER BY clauses
 EXPLAIN (COSTS OFF)
@@ -3769,7 +4055,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) OFFSET 1)"
-== 320
+== 347
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) ORDER BY 1)
@@ -3779,7 +4065,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) ORDER BY 1)"
-== 321
+== 348
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) LIMIT 1)
@@ -3789,7 +4075,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) LIMIT 1)"
-== 322
+== 349
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t
@@ -3805,8 +4091,8 @@ FILTER: schema="" table="c" column="unique2"
 FILTER: schema="" table="t" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), (2 IN (SELECT unique2 FR..."
-== 323
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), ((2 IN (SELECT unique2 F..."
+== 350
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t
@@ -3822,8 +4108,8 @@ FILTER: schema="" table="" column="unique1"
 FILTER: schema="" table="c" column="unique2"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), (2 IN (SELECT unique2 FR..."
-== 324
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), ((2 IN (SELECT unique2 F..."
+== 351
 -- truncate_limit: 100
 -- VtA is not allowed with subqueries
 EXPLAIN (COSTS OFF)
@@ -3836,8 +4122,8 @@ ALIAS: "t"="onek"
 FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), (2 IN (SELECT 3)::int))"
-== 325
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), ((2 IN (SELECT 3))::int))"
+== 352
 -- truncate_limit: 100
 -- VtA is not allowed with non-constant expressions
 EXPLAIN (COSTS OFF)
@@ -3849,7 +4135,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), (unique2))"
-== 326
+== 353
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek t1, lateral (SELECT * FROM onek t2 WHERE t2.ten IN (values (t1.ten), (1)))
@@ -3862,7 +4148,7 @@ FILTER: schema="" table="t2" column="ten"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM onek t1, LATERAL (SELECT * FROM onek t2 WHERE t2.ten IN (VALUES..."
-== 327
+== 354
 -- truncate_limit: 100
 -- VtA causes the whole expression to be evaluated as a constant
 EXPLAIN (COSTS OFF)

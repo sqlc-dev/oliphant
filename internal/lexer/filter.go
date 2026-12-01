@@ -14,8 +14,9 @@ const parserDotC = "src_backend_parser_parser.c"
 // Filter is parser.c's base_yylex: the one-token-lookahead layer between the
 // core scanner and the grammar that keeps the grammar LALR(1) by merging
 // token pairs (NOT_LA, NULLS_LA, WITH_LA, WITHOUT_LA, FORMAT_LA), converts
-// UIDENT/USCONST (with optional UESCAPE) into plain IDENT/SCONST, and drops
-// the comment tokens the patched scanner emits.
+// UIDENT/USCONST (with optional UESCAPE) into plain IDENT/SCONST. (Since
+// libpg_query 18.1.0 the scanner it wraps skips comments as whitespace, so
+// none reach it.)
 type Filter struct {
 	s             *Scanner
 	haveLookahead bool
@@ -60,10 +61,6 @@ func (f *Filter) Next() (Token, *Error) {
 		}
 
 		switch cur.Kind {
-		case ast.Token_SQL_COMMENT, ast.Token_C_COMMENT:
-			// parser.c: base_yylex recurses past comment tokens.
-			continue
-
 		case ast.Token_FORMAT:
 			// parser.c: FORMAT → FORMAT_LA before JSON
 			next, err := f.peekKind()

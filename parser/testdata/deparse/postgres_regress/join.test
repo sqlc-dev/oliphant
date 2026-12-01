@@ -738,7 +738,7 @@ select a.f1, b.f1, t.thousand, t.tenthous from
   (select sum(f1) as f1 from int4_tbl i4b) b
 where b.f1 = t.thousand and a.f1 = b.f1 and (a.f1+b.f1+999) = t.tenthous
 --
-EXPLAIN (COSTS OFF) SELECT a.f1, b.f1, t.thousand, t.tenthous FROM tenk1 t, (SELECT sum(f1) + 1 AS f1 FROM int4_tbl i4a) a, (SELECT sum(f1) AS f1 FROM int4_tbl i4b) b WHERE b.f1 = t.thousand AND a.f1 = b.f1 AND ((a.f1 + b.f1) + 999) = t.tenthous
+EXPLAIN (COSTS OFF) SELECT a.f1, b.f1, t.thousand, t.tenthous FROM tenk1 t, (SELECT sum(f1) + 1 AS f1 FROM int4_tbl i4a) a, (SELECT sum(f1) AS f1 FROM int4_tbl i4b) b WHERE b.f1 = t.thousand AND a.f1 = b.f1 AND a.f1 + b.f1 + 999 = t.tenthous
 == 125
 select a.f1, b.f1, t.thousand, t.tenthous from
   tenk1 t,
@@ -746,7 +746,7 @@ select a.f1, b.f1, t.thousand, t.tenthous from
   (select sum(f1) as f1 from int4_tbl i4b) b
 where b.f1 = t.thousand and a.f1 = b.f1 and (a.f1+b.f1+999) = t.tenthous
 --
-SELECT a.f1, b.f1, t.thousand, t.tenthous FROM tenk1 t, (SELECT sum(f1) + 1 AS f1 FROM int4_tbl i4a) a, (SELECT sum(f1) AS f1 FROM int4_tbl i4b) b WHERE b.f1 = t.thousand AND a.f1 = b.f1 AND ((a.f1 + b.f1) + 999) = t.tenthous
+SELECT a.f1, b.f1, t.thousand, t.tenthous FROM tenk1 t, (SELECT sum(f1) + 1 AS f1 FROM int4_tbl i4a) a, (SELECT sum(f1) AS f1 FROM int4_tbl i4b) b WHERE b.f1 = t.thousand AND a.f1 = b.f1 AND a.f1 + b.f1 + 999 = t.tenthous
 == 126
 |--
 -- Test hash joins with multiple hash keys and subplans.
@@ -1334,12 +1334,12 @@ explain (costs off)
 select count(*) from tenk1 a, tenk1 b
   where a.hundred = b.thousand and (b.fivethous % 10) < 10
 --
-EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, tenk1 b WHERE a.hundred = b.thousand AND (b.fivethous % 10) < 10
+EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, tenk1 b WHERE a.hundred = b.thousand AND b.fivethous % 10 < 10
 == 225
 select count(*) from tenk1 a, tenk1 b
   where a.hundred = b.thousand and (b.fivethous % 10) < 10
 --
-SELECT count(*) FROM tenk1 a, tenk1 b WHERE a.hundred = b.thousand AND (b.fivethous % 10) < 10
+SELECT count(*) FROM tenk1 a, tenk1 b WHERE a.hundred = b.thousand AND b.fivethous % 10 < 10
 == 226
 reset work_mem
 --
@@ -1529,7 +1529,7 @@ INSERT INTO tt6 VALUES (2, 9)
 == 257
 select * from tt5,tt6 where tt5.f1 = tt6.f1 and tt5.f1 = tt5.f2 - tt6.f2
 --
-SELECT * FROM tt5, tt6 WHERE tt5.f1 = tt6.f1 AND tt5.f1 = (tt5.f2 - tt6.f2)
+SELECT * FROM tt5, tt6 WHERE tt5.f1 = tt6.f1 AND tt5.f1 = tt5.f2 - tt6.f2
 == 258
 |--
 -- regression test for problems of the sort depicted in bug #3588
@@ -2092,7 +2092,7 @@ select * from
   q1, q2
 where thousand = (q1 + q2)
 --
-EXPLAIN (COSTS OFF) SELECT * FROM tenk1 JOIN int4_tbl ON f1 = twothousand, q1, q2 WHERE thousand = (q1 + q2)
+EXPLAIN (COSTS OFF) SELECT * FROM tenk1 JOIN int4_tbl ON f1 = twothousand, q1, q2 WHERE thousand = q1 + q2
 == 343
 |--
 -- test ability to generate a suitable plan for a star-schema query
@@ -2227,15 +2227,30 @@ select * from
 --
 SELECT * FROM (SELECT 1 AS x) ss1 LEFT JOIN (SELECT 2 AS y) ss2 ON true, LATERAL (SELECT ss2.y AS z LIMIT 1) ss3
 == 352
+-- Also, we mustn't remove an RTE_RESULT that is the only baserel where a PHV
+-- can be evaluated, even when the PHV's phrels also mention an outer join.
+explain (verbose, costs off)
+select * from (values (1),(2)) v(x)
+  left join (select q from (select 7 as q from (select where false) ss1) ss2
+             left join (select 8 as z) ss3 on true) ss4 on true
+--
+EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (VALUES (1), (2)) v(x) LEFT JOIN (SELECT q FROM (SELECT 7 AS q FROM (SELECT WHERE false) ss1) ss2 LEFT JOIN (SELECT 8 AS z) ss3 ON true) ss4 ON true
+== 353
+select * from (values (1),(2)) v(x)
+  left join (select q from (select 7 as q from (select where false) ss1) ss2
+             left join (select 8 as z) ss3 on true) ss4 on true
+--
+SELECT * FROM (VALUES (1), (2)) v(x) LEFT JOIN (SELECT q FROM (SELECT 7 AS q FROM (SELECT WHERE false) ss1) ss2 LEFT JOIN (SELECT 8 AS z) ss3 ON true) ss4 ON true
+== 354
 -- This example demonstrates the folly of our old "have_dangerous_phv" logic
 begin
 --
 BEGIN
-== 353
+== 355
 set local from_collapse_limit to 2
 --
 SET LOCAL from_collapse_limit TO 2
-== 354
+== 356
 explain (verbose, costs off)
 select * from int8_tbl t1
   left join
@@ -2245,20 +2260,20 @@ select * from int8_tbl t1
   on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN (SELECT COALESCE(t2.q1 + x, 0) FROM int8_tbl t2, LATERAL (SELECT t3.q1 AS x FROM int8_tbl t3, LATERAL (SELECT t2.q1, t3.q1 OFFSET 0) s)) ON true
-== 355
+== 357
 rollback
 --
 ROLLBACK
-== 356
+== 358
 -- ... not that the initial replacement didn't have some bugs too
 begin
 --
 BEGIN
-== 357
+== 359
 create temp table t(i int primary key)
 --
 CREATE TEMPORARY TABLE t (i int PRIMARY KEY)
-== 358
+== 360
 explain (verbose, costs off)
 select * from t t1
     left join (select 1 as x, * from t t2(i2)) t2ss on t1.i = t2ss.i2
@@ -2266,7 +2281,7 @@ select * from t t1
     left join t t4(i4) on t4.i4 > t2ss.x
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM t t1 LEFT JOIN (SELECT 1 AS x, * FROM t t2(i2)) t2ss ON t1.i = t2ss.i2 LEFT JOIN t t3(i3) ON false LEFT JOIN t t4(i4) ON t4.i4 > t2ss.x
-== 359
+== 361
 explain (verbose, costs off)
 select * from
      (select k from
@@ -2279,11 +2294,11 @@ select * from
      lateral (select k as kl limit 1)
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (SELECT k FROM (SELECT i, COALESCE(i, j) AS k FROM (SELECT i FROM t UNION ALL SELECT 0) JOIN (SELECT 1 AS j LIMIT 1) ON i = j) RIGHT JOIN (SELECT 2 AS x) ON true JOIN (SELECT 3 AS y) ON i IS NOT NULL), LATERAL (SELECT k AS kl LIMIT 1)
-== 360
+== 362
 rollback
 --
 ROLLBACK
-== 361
+== 363
 -- PHVs containing SubLinks are quite tricky to get right
 explain (verbose, costs off)
 select *
@@ -2297,7 +2312,7 @@ from int8_tbl i8
 where i8.q2 = 123
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl i8 JOIN (SELECT (SELECT true) AS x FROM int4_tbl i4, LATERAL (SELECT i4.f1 AS y LIMIT 1) ss1 WHERE i4.f1 = 0) ss2 ON true RIGHT JOIN (SELECT false AS z) ss3 ON true, LATERAL (SELECT i8.q2 AS q2l WHERE x LIMIT 1) ss4 WHERE i8.q2 = 123
-== 362
+== 364
 explain (verbose, costs off)
 select *
 from int8_tbl i8
@@ -2310,7 +2325,7 @@ from int8_tbl i8
 where i8.q2 = 123
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl i8 JOIN (SELECT (SELECT true) AS x FROM int4_tbl i4, LATERAL (SELECT 1 AS y LIMIT 1) ss1 WHERE i4.f1 = 0) ss2 ON true RIGHT JOIN (SELECT false AS z) ss3 ON true, LATERAL (SELECT i8.q2 AS q2l WHERE x LIMIT 1) ss4 WHERE i8.q2 = 123
-== 363
+== 365
 -- Test proper handling of appendrel PHVs during useless-RTE removal
 explain (costs off)
 select * from
@@ -2324,7 +2339,7 @@ select * from
 where b
 --
 EXPLAIN (COSTS OFF) SELECT * FROM (SELECT 0 AS z) t1 LEFT JOIN (SELECT true AS a) t2 ON true, LATERAL (SELECT true AS b UNION ALL SELECT a AS b) t3 WHERE b
-== 364
+== 366
 select * from
   (select 0 as z) as t1
   left join
@@ -2336,7 +2351,7 @@ select * from
 where b
 --
 SELECT * FROM (SELECT 0 AS z) t1 LEFT JOIN (SELECT true AS a) t2 ON true, LATERAL (SELECT true AS b UNION ALL SELECT a AS b) t3 WHERE b
-== 365
+== 367
 -- Test PHV in a semijoin qual, which confused useless-RTE removal (bug #17700)
 explain (verbose, costs off)
 with ctetable as not materialized ( select 1 as f1 )
@@ -2344,13 +2359,13 @@ select * from ctetable c1
 where f1 in ( select c3.f1 from ctetable c2 full join ctetable c3 on true )
 --
 EXPLAIN (VERBOSE, COSTS OFF) WITH ctetable AS NOT MATERIALIZED (SELECT 1 AS f1) SELECT * FROM ctetable c1 WHERE f1 IN (SELECT c3.f1 FROM ctetable c2 FULL JOIN ctetable c3 ON true)
-== 366
+== 368
 with ctetable as not materialized ( select 1 as f1 )
 select * from ctetable c1
 where f1 in ( select c3.f1 from ctetable c2 full join ctetable c3 on true )
 --
 WITH ctetable AS NOT MATERIALIZED (SELECT 1 AS f1) SELECT * FROM ctetable c1 WHERE f1 IN (SELECT c3.f1 FROM ctetable c2 FULL JOIN ctetable c3 ON true)
-== 367
+== 369
 -- Test PHV that winds up in a Result node, despite having nonempty nullingrels
 explain (verbose, costs off)
 select table_catalog, table_name
@@ -2360,7 +2375,7 @@ from int4_tbl t1
   on null
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT table_catalog, table_name FROM int4_tbl t1 JOIN (int8_tbl t2 LEFT JOIN information_schema.column_udt_usage ON NULL) ON NULL
-== 368
+== 370
 -- Test handling of qual pushdown to appendrel members with non-Var outputs
 explain (verbose, costs off)
 select * from int4_tbl left join (
@@ -2369,24 +2384,24 @@ select * from int4_tbl left join (
 where ss.x is null
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int4_tbl LEFT JOIN (SELECT 'foo'::text UNION ALL SELECT 'bar'::text) ss(x) ON true WHERE ss.x IS NULL
-== 369
+== 371
 -- Test computation of varnullingrels when translating appendrel Var
 begin
 --
 BEGIN
-== 370
+== 372
 create temp table t_append (a int not null, b int)
 --
 CREATE TEMPORARY TABLE t_append (a int NOT NULL, b int)
-== 371
+== 373
 insert into t_append values (1, 1)
 --
 INSERT INTO t_append VALUES (1, 1)
-== 372
+== 374
 insert into t_append values (2, 3)
 --
 INSERT INTO t_append VALUES (2, 3)
-== 373
+== 375
 explain (verbose, costs off)
 select t1.a, s.a from t_append t1
   left join t_append t2 on t1.a = t2.b
@@ -2396,7 +2411,7 @@ select t1.a, s.a from t_append t1
 where s.a is not null
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.a, s.a FROM t_append t1 LEFT JOIN t_append t2 ON t1.a = t2.b JOIN LATERAL (SELECT t1.a AS a UNION ALL SELECT t2.a AS a) s ON true WHERE s.a IS NOT NULL
-== 374
+== 376
 select t1.a, s.a from t_append t1
   left join t_append t2 on t1.a = t2.b
   join lateral (
@@ -2405,11 +2420,11 @@ select t1.a, s.a from t_append t1
 where s.a is not null
 --
 SELECT t1.a, s.a FROM t_append t1 LEFT JOIN t_append t2 ON t1.a = t2.b JOIN LATERAL (SELECT t1.a AS a UNION ALL SELECT t2.a AS a) s ON true WHERE s.a IS NOT NULL
-== 375
+== 377
 rollback
 --
 ROLLBACK
-== 376
+== 378
 |--
 -- test inlining of immutable functions
 |--
@@ -2417,62 +2432,62 @@ create function f_immutable_int4(i integer) returns integer as
 $$ begin return i; end; $$ language plpgsql immutable
 --
 CREATE FUNCTION f_immutable_int4(i int) RETURNS int AS $$ begin return i; end; $$ LANGUAGE plpgsql IMMUTABLE
-== 377
+== 379
 -- check optimization of function scan with join
 explain (costs off)
 select unique1 from tenk1, (select * from f_immutable_int4(1) x) x
 where x = unique1
 --
 EXPLAIN (COSTS OFF) SELECT unique1 FROM tenk1, (SELECT * FROM f_immutable_int4(1) x) x WHERE x = unique1
-== 378
+== 380
 explain (verbose, costs off)
 select unique1, x.*
 from tenk1, (select *, random() from f_immutable_int4(1) x) x
 where x = unique1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT unique1, x.* FROM tenk1, (SELECT *, random() FROM f_immutable_int4(1) x) x WHERE x = unique1
-== 379
+== 381
 explain (costs off)
 select unique1 from tenk1, f_immutable_int4(1) x where x = unique1
 --
 EXPLAIN (COSTS OFF) SELECT unique1 FROM tenk1, f_immutable_int4(1) x WHERE x = unique1
-== 380
+== 382
 explain (costs off)
 select unique1 from tenk1, lateral f_immutable_int4(1) x where x = unique1
 --
 EXPLAIN (COSTS OFF) SELECT unique1 FROM tenk1, LATERAL f_immutable_int4(1) x WHERE x = unique1
-== 381
+== 383
 explain (costs off)
 select unique1 from tenk1, lateral f_immutable_int4(1) x where x in (select 17)
 --
 EXPLAIN (COSTS OFF) SELECT unique1 FROM tenk1, LATERAL f_immutable_int4(1) x WHERE x IN (SELECT 17)
-== 382
+== 384
 explain (costs off)
 select unique1, x from tenk1 join f_immutable_int4(1) x on unique1 = x
 --
 EXPLAIN (COSTS OFF) SELECT unique1, x FROM tenk1 JOIN f_immutable_int4(1) x ON unique1 = x
-== 383
+== 385
 explain (costs off)
 select unique1, x from tenk1 left join f_immutable_int4(1) x on unique1 = x
 --
 EXPLAIN (COSTS OFF) SELECT unique1, x FROM tenk1 LEFT JOIN f_immutable_int4(1) x ON unique1 = x
-== 384
+== 386
 explain (costs off)
 select unique1, x from tenk1 right join f_immutable_int4(1) x on unique1 = x
 --
 EXPLAIN (COSTS OFF) SELECT unique1, x FROM tenk1 RIGHT JOIN f_immutable_int4(1) x ON unique1 = x
-== 385
+== 387
 explain (costs off)
 select unique1, x from tenk1 full join f_immutable_int4(1) x on unique1 = x
 --
 EXPLAIN (COSTS OFF) SELECT unique1, x FROM tenk1 FULL JOIN f_immutable_int4(1) x ON unique1 = x
-== 386
+== 388
 -- check that pullup of a const function allows further const-folding
 explain (costs off)
 select unique1 from tenk1, f_immutable_int4(1) x where x = 42
 --
 EXPLAIN (COSTS OFF) SELECT unique1 FROM tenk1, f_immutable_int4(1) x WHERE x = 42
-== 387
+== 389
 -- test inlining of immutable functions with PlaceHolderVars
 explain (costs off)
 select nt3.id
@@ -2488,67 +2503,67 @@ from nt3 as nt3
 where nt3.id = 1 and ss2.b3
 --
 EXPLAIN (COSTS OFF) SELECT nt3.id FROM nt3 nt3 LEFT JOIN (SELECT nt2.*, nt2.b1 OR i4 = 42 AS b3 FROM nt2 nt2 LEFT JOIN f_immutable_int4(0) i4 ON i4 = nt2.nt1_id) ss2 ON ss2.id = nt3.nt2_id WHERE nt3.id = 1 AND ss2.b3
-== 388
+== 390
 drop function f_immutable_int4(int)
 --
 DROP FUNCTION f_immutable_int4(int)
-== 389
+== 391
 -- test inlining when function returns composite
 
 create function mki8(bigint, bigint) returns int8_tbl as
 $$select row($1,$2)::int8_tbl$$ language sql
 --
 CREATE FUNCTION mki8(bigint, bigint) RETURNS int8_tbl AS $$select row($1,$2)::int8_tbl$$ LANGUAGE sql
-== 390
+== 392
 create function mki4(int) returns int4_tbl as
 $$select row($1)::int4_tbl$$ language sql
 --
 CREATE FUNCTION mki4(int) RETURNS int4_tbl AS $$select row($1)::int4_tbl$$ LANGUAGE sql
-== 391
+== 393
 explain (verbose, costs off)
 select * from mki8(1,2)
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM mki8(1, 2)
-== 392
+== 394
 select * from mki8(1,2)
 --
 SELECT * FROM mki8(1, 2)
-== 393
+== 395
 explain (verbose, costs off)
 select * from mki4(42)
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM mki4(42)
-== 394
+== 396
 select * from mki4(42)
 --
 SELECT * FROM mki4(42)
-== 395
+== 397
 drop function mki8(bigint, bigint)
 --
 DROP FUNCTION mki8(bigint, bigint)
-== 396
+== 398
 drop function mki4(int)
 --
 DROP FUNCTION mki4(int)
-== 397
+== 399
 -- test const-folding of a whole-row Var into a per-field Var
 -- (need to inline a function to reach this case, else parser does it)
 create function f_field_select(t onek) returns int4 as
 $$ select t.unique2; $$ language sql immutable
 --
 CREATE FUNCTION f_field_select(t onek) RETURNS int4 AS $$ select t.unique2; $$ LANGUAGE sql IMMUTABLE
-== 398
+== 400
 explain (verbose, costs off)
 select (t2.*).unique1, f_field_select(t2) from tenk1 t1
     left join onek t2 on t1.unique1 = t2.unique1
     left join int8_tbl t3 on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT (t2.*).unique1, f_field_select(t2) FROM tenk1 t1 LEFT JOIN onek t2 ON t1.unique1 = t2.unique1 LEFT JOIN int8_tbl t3 ON true
-== 399
+== 401
 drop function f_field_select(t onek)
 --
 DROP FUNCTION f_field_select(t onek)
-== 400
+== 402
 |--
 -- test extraction of restriction OR clauses from join OR clause
 -- (we used to only do this for indexable clauses)
@@ -2559,34 +2574,34 @@ select * from tenk1 a join tenk1 b on
   (a.unique1 = 1 and b.unique1 = 2) or (a.unique2 = 3 and b.hundred = 4)
 --
 EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR (a.unique2 = 3 AND b.hundred = 4)
-== 401
+== 403
 explain (costs off)
 select * from tenk1 a join tenk1 b on
   (a.unique1 = 1 and b.unique1 = 2) or (a.unique2 = 3 and b.ten = 4)
 --
 EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR (a.unique2 = 3 AND b.ten = 4)
-== 402
-explain (costs off)
-select * from tenk1 a join tenk1 b on
-  (a.unique1 = 1 and b.unique1 = 2) or
-  ((a.unique2 = 3 or a.unique2 = 7) and b.hundred = 4)
---
-EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR ((a.unique2 = 3 OR a.unique2 = 7) AND b.hundred = 4)
-== 403
-explain (costs off)
-select * from tenk1 a join tenk1 b on
-  (a.unique1 = 1 and b.unique1 = 2) or
-  ((a.unique2 = 3 or a.unique2 = 7) and b.hundred = 4)
---
-EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR ((a.unique2 = 3 OR a.unique2 = 7) AND b.hundred = 4)
 == 404
+explain (costs off)
+select * from tenk1 a join tenk1 b on
+  (a.unique1 = 1 and b.unique1 = 2) or
+  ((a.unique2 = 3 or a.unique2 = 7) and b.hundred = 4)
+--
+EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR ((a.unique2 = 3 OR a.unique2 = 7) AND b.hundred = 4)
+== 405
+explain (costs off)
+select * from tenk1 a join tenk1 b on
+  (a.unique1 = 1 and b.unique1 = 2) or
+  ((a.unique2 = 3 or a.unique2 = 7) and b.hundred = 4)
+--
+EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR ((a.unique2 = 3 OR a.unique2 = 7) AND b.hundred = 4)
+== 406
 explain (costs off)
 select * from tenk1 a join tenk1 b on
   (a.unique1 < 20 or a.unique1 = 3 or a.unique1 = 1 and b.unique1 = 2) or
   ((a.unique2 = 3 or a.unique2 = 7) and b.hundred = 4)
 --
 EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON a.unique1 < 20 OR a.unique1 = 3 OR (a.unique1 = 1 AND b.unique1 = 2) OR ((a.unique2 = 3 OR a.unique2 = 7) AND b.hundred = 4)
-== 405
+== 407
 |--
 -- test placement of movable quals in a parameterized join tree
 |--
@@ -2598,15 +2613,15 @@ select * from tenk1 t1 left join
 where t1.unique1 = 1
 --
 EXPLAIN (COSTS OFF) SELECT * FROM tenk1 t1 LEFT JOIN (tenk1 t2 JOIN tenk1 t3 ON t2.thousand = t3.unique2) ON t1.hundred = t2.hundred AND t1.ten = t3.ten WHERE t1.unique1 = 1
-== 406
+== 408
 explain (costs off)
 select * from tenk1 t1 left join
   (tenk1 t2 join tenk1 t3 on t2.thousand = t3.unique2)
   on t1.hundred = t2.hundred and t1.ten + t2.ten = t3.ten
 where t1.unique1 = 1
 --
-EXPLAIN (COSTS OFF) SELECT * FROM tenk1 t1 LEFT JOIN (tenk1 t2 JOIN tenk1 t3 ON t2.thousand = t3.unique2) ON t1.hundred = t2.hundred AND (t1.ten + t2.ten) = t3.ten WHERE t1.unique1 = 1
-== 407
+EXPLAIN (COSTS OFF) SELECT * FROM tenk1 t1 LEFT JOIN (tenk1 t2 JOIN tenk1 t3 ON t2.thousand = t3.unique2) ON t1.hundred = t2.hundred AND t1.ten + t2.ten = t3.ten WHERE t1.unique1 = 1
+== 409
 explain (costs off)
 select count(*) from
   tenk1 a join tenk1 b on a.unique1 = b.unique2
@@ -2614,14 +2629,14 @@ select count(*) from
   join int4_tbl on b.thousand = f1
 --
 EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique2 LEFT JOIN tenk1 c ON a.unique2 = b.unique1 AND c.thousand = a.thousand JOIN int4_tbl ON b.thousand = f1
-== 408
+== 410
 select count(*) from
   tenk1 a join tenk1 b on a.unique1 = b.unique2
   left join tenk1 c on a.unique2 = b.unique1 and c.thousand = a.thousand
   join int4_tbl on b.thousand = f1
 --
 SELECT count(*) FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique2 LEFT JOIN tenk1 c ON a.unique2 = b.unique1 AND c.thousand = a.thousand JOIN int4_tbl ON b.thousand = f1
-== 409
+== 411
 explain (costs off)
 select b.unique1 from
   tenk1 a join tenk1 b on a.unique1 = b.unique2
@@ -2631,7 +2646,7 @@ select b.unique1 from
   order by 1
 --
 EXPLAIN (COSTS OFF) SELECT b.unique1 FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique2 LEFT JOIN tenk1 c ON b.unique1 = 42 AND c.thousand = a.thousand JOIN int4_tbl i1 ON b.thousand = f1 RIGHT JOIN int4_tbl i2 ON i2.f1 = b.tenthous ORDER BY 1
-== 410
+== 412
 select b.unique1 from
   tenk1 a join tenk1 b on a.unique1 = b.unique2
   left join tenk1 c on b.unique1 = 42 and c.thousand = a.thousand
@@ -2640,7 +2655,7 @@ select b.unique1 from
   order by 1
 --
 SELECT b.unique1 FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique2 LEFT JOIN tenk1 c ON b.unique1 = 42 AND c.thousand = a.thousand JOIN int4_tbl i1 ON b.thousand = f1 RIGHT JOIN int4_tbl i2 ON i2.f1 = b.tenthous ORDER BY 1
-== 411
+== 413
 explain (costs off)
 select * from
 (
@@ -2651,7 +2666,7 @@ where fault = 122
 order by fault
 --
 EXPLAIN (COSTS OFF) SELECT * FROM (SELECT unique1, q1, COALESCE(unique1, -1) + q1 AS fault FROM int8_tbl LEFT JOIN tenk1 ON q2 = unique2) ss WHERE fault = 122 ORDER BY fault
-== 412
+== 414
 select * from
 (
   select unique1, q1, coalesce(unique1, -1) + q1 as fault
@@ -2661,7 +2676,7 @@ where fault = 122
 order by fault
 --
 SELECT * FROM (SELECT unique1, q1, COALESCE(unique1, -1) + q1 AS fault FROM int8_tbl LEFT JOIN tenk1 ON q2 = unique2) ss WHERE fault = 122 ORDER BY fault
-== 413
+== 415
 explain (costs off)
 select * from
 (values (1, array[10,20]), (2, array[20,30])) as v1(v1x,v1ys)
@@ -2669,14 +2684,14 @@ left join (values (1, 10), (2, 20)) as v2(v2x,v2y) on v2x = v1x
 left join unnest(v1ys) as u1(u1y) on u1y = v2y
 --
 EXPLAIN (COSTS OFF) SELECT * FROM (VALUES (1, ARRAY[10, 20]), (2, ARRAY[20, 30])) v1(v1x, v1ys) LEFT JOIN (VALUES (1, 10), (2, 20)) v2(v2x, v2y) ON v2x = v1x LEFT JOIN unnest(v1ys) u1(u1y) ON u1y = v2y
-== 414
+== 416
 select * from
 (values (1, array[10,20]), (2, array[20,30])) as v1(v1x,v1ys)
 left join (values (1, 10), (2, 20)) as v2(v2x,v2y) on v2x = v1x
 left join unnest(v1ys) as u1(u1y) on u1y = v2y
 --
 SELECT * FROM (VALUES (1, ARRAY[10, 20]), (2, ARRAY[20, 30])) v1(v1x, v1ys) LEFT JOIN (VALUES (1, 10), (2, 20)) v2(v2x, v2y) ON v2x = v1x LEFT JOIN unnest(v1ys) u1(u1y) ON u1y = v2y
-== 415
+== 417
 |--
 -- test handling of potential equivalence clauses above outer joins
 |--
@@ -2687,26 +2702,26 @@ select q1, unique2, thousand, hundred
   where coalesce(thousand,123) = q1 and q1 = coalesce(hundred,123)
 --
 EXPLAIN (COSTS OFF) SELECT q1, unique2, thousand, hundred FROM int8_tbl a LEFT JOIN tenk1 b ON q1 = unique2 WHERE COALESCE(thousand, 123) = q1 AND q1 = COALESCE(hundred, 123)
-== 416
+== 418
 select q1, unique2, thousand, hundred
   from int8_tbl a left join tenk1 b on q1 = unique2
   where coalesce(thousand,123) = q1 and q1 = coalesce(hundred,123)
 --
 SELECT q1, unique2, thousand, hundred FROM int8_tbl a LEFT JOIN tenk1 b ON q1 = unique2 WHERE COALESCE(thousand, 123) = q1 AND q1 = COALESCE(hundred, 123)
-== 417
+== 419
 explain (costs off)
 select f1, unique2, case when unique2 is null then f1 else 0 end
   from int4_tbl a left join tenk1 b on f1 = unique2
   where (case when unique2 is null then f1 else 0 end) = 0
 --
 EXPLAIN (COSTS OFF) SELECT f1, unique2, CASE WHEN unique2 IS NULL THEN f1 ELSE 0 END FROM int4_tbl a LEFT JOIN tenk1 b ON f1 = unique2 WHERE CASE WHEN unique2 IS NULL THEN f1 ELSE 0 END = 0
-== 418
+== 420
 select f1, unique2, case when unique2 is null then f1 else 0 end
   from int4_tbl a left join tenk1 b on f1 = unique2
   where (case when unique2 is null then f1 else 0 end) = 0
 --
 SELECT f1, unique2, CASE WHEN unique2 IS NULL THEN f1 ELSE 0 END FROM int4_tbl a LEFT JOIN tenk1 b ON f1 = unique2 WHERE CASE WHEN unique2 IS NULL THEN f1 ELSE 0 END = 0
-== 419
+== 421
 |--
 -- another case with equivalence clauses above outer joins (bug #8591)
 |--
@@ -2717,13 +2732,13 @@ select a.unique1, b.unique1, c.unique1, coalesce(b.twothousand, a.twothousand)
   where a.unique2 < 10 and coalesce(b.twothousand, a.twothousand) = 44
 --
 EXPLAIN (COSTS OFF) SELECT a.unique1, b.unique1, c.unique1, COALESCE(b.twothousand, a.twothousand) FROM tenk1 a LEFT JOIN tenk1 b ON b.thousand = a.unique1 LEFT JOIN tenk1 c ON c.unique2 = COALESCE(b.twothousand, a.twothousand) WHERE a.unique2 < 10 AND COALESCE(b.twothousand, a.twothousand) = 44
-== 420
+== 422
 select a.unique1, b.unique1, c.unique1, coalesce(b.twothousand, a.twothousand)
   from tenk1 a left join tenk1 b on b.thousand = a.unique1                        left join tenk1 c on c.unique2 = coalesce(b.twothousand, a.twothousand)
   where a.unique2 < 10 and coalesce(b.twothousand, a.twothousand) = 44
 --
 SELECT a.unique1, b.unique1, c.unique1, COALESCE(b.twothousand, a.twothousand) FROM tenk1 a LEFT JOIN tenk1 b ON b.thousand = a.unique1 LEFT JOIN tenk1 c ON c.unique2 = COALESCE(b.twothousand, a.twothousand) WHERE a.unique2 < 10 AND COALESCE(b.twothousand, a.twothousand) = 44
-== 421
+== 423
 -- related case
 
 explain (costs off)
@@ -2731,12 +2746,12 @@ select * from int8_tbl t1 left join int8_tbl t2 on t1.q2 = t2.q1,
   lateral (select * from int8_tbl t3 where t2.q1 = t2.q2) ss
 --
 EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN int8_tbl t2 ON t1.q2 = t2.q1, LATERAL (SELECT * FROM int8_tbl t3 WHERE t2.q1 = t2.q2) ss
-== 422
+== 424
 select * from int8_tbl t1 left join int8_tbl t2 on t1.q2 = t2.q1,
   lateral (select * from int8_tbl t3 where t2.q1 = t2.q2) ss
 --
 SELECT * FROM int8_tbl t1 LEFT JOIN int8_tbl t2 ON t1.q2 = t2.q1, LATERAL (SELECT * FROM int8_tbl t3 WHERE t2.q1 = t2.q2) ss
-== 423
+== 425
 |--
 -- check handling of join aliases when flattening multiple levels of subquery
 |--
@@ -2756,7 +2771,7 @@ left join
 using (join_key)
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT foo1.join_key AS foo1_id, foo3.join_key AS foo3_id, bug_field FROM (VALUES (0), (1)) foo1(join_key) LEFT JOIN (SELECT join_key, bug_field FROM (SELECT ss1.join_key, ss1.bug_field FROM (SELECT f1 AS join_key, 666 AS bug_field FROM int4_tbl i1) ss1) foo2 LEFT JOIN (SELECT unique2 AS join_key FROM tenk1 i2) ss2 USING (join_key)) foo3 USING (join_key)
-== 424
+== 426
 select foo1.join_key as foo1_id, foo3.join_key AS foo3_id, bug_field from
   (values (0),(1)) foo1(join_key)
 left join
@@ -2771,7 +2786,7 @@ left join
 using (join_key)
 --
 SELECT foo1.join_key AS foo1_id, foo3.join_key AS foo3_id, bug_field FROM (VALUES (0), (1)) foo1(join_key) LEFT JOIN (SELECT join_key, bug_field FROM (SELECT ss1.join_key, ss1.bug_field FROM (SELECT f1 AS join_key, 666 AS bug_field FROM int4_tbl i1) ss1) foo2 LEFT JOIN (SELECT unique2 AS join_key FROM tenk1 i2) ss2 USING (join_key)) foo3 USING (join_key)
-== 425
+== 427
 |--
 -- check handling of a variable-free join alias
 |--
@@ -2787,7 +2802,7 @@ on (i0.f1 = ss0.f1)
 order by i0.f1, x
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int4_tbl i0 LEFT JOIN ((SELECT *, 123 AS x FROM int4_tbl i1) ss1 LEFT JOIN (SELECT *, q2 AS x FROM int8_tbl i2) ss2 USING (x) ) ss0 ON i0.f1 = ss0.f1 ORDER BY i0.f1, x
-== 426
+== 428
 select * from
 int4_tbl i0 left join
 ( (select *, 123 as x from int4_tbl i1) ss1
@@ -2799,7 +2814,7 @@ on (i0.f1 = ss0.f1)
 order by i0.f1, x
 --
 SELECT * FROM int4_tbl i0 LEFT JOIN ((SELECT *, 123 AS x FROM int4_tbl i1) ss1 LEFT JOIN (SELECT *, q2 AS x FROM int8_tbl i2) ss2 USING (x) ) ss0 ON i0.f1 = ss0.f1 ORDER BY i0.f1, x
-== 427
+== 429
 |--
 -- test successful handling of nested outer joins with degenerate join quals
 |--
@@ -2817,7 +2832,7 @@ select t1.* from
   on (i8.q2 = i4.f1)
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.* FROM text_tbl t1 LEFT JOIN ((SELECT *, '***'::text AS d1 FROM int8_tbl i8b1) b1 LEFT JOIN (int8_tbl i8 LEFT JOIN (SELECT *, NULL::int AS d2 FROM int8_tbl i8b2) b2 ON i8.q1 = b2.q1) ON b2.d2 = b1.q2) ON t1.f1 = b1.d1 LEFT JOIN int4_tbl i4 ON i8.q2 = i4.f1
-== 428
+== 430
 select t1.* from
   text_tbl t1
   left join (select *, '***'::text as d1 from int8_tbl i8b1) b1
@@ -2830,7 +2845,7 @@ select t1.* from
   on (i8.q2 = i4.f1)
 --
 SELECT t1.* FROM text_tbl t1 LEFT JOIN ((SELECT *, '***'::text AS d1 FROM int8_tbl i8b1) b1 LEFT JOIN (int8_tbl i8 LEFT JOIN (SELECT *, NULL::int AS d2 FROM int8_tbl i8b2) b2 ON i8.q1 = b2.q1) ON b2.d2 = b1.q2) ON t1.f1 = b1.d1 LEFT JOIN int4_tbl i4 ON i8.q2 = i4.f1
-== 429
+== 431
 explain (verbose, costs off)
 select t1.* from
   text_tbl t1
@@ -2844,7 +2859,7 @@ select t1.* from
   on (i8.q2 = i4.f1)
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.* FROM text_tbl t1 LEFT JOIN ((SELECT *, '***'::text AS d1 FROM int8_tbl i8b1) b1 LEFT JOIN (int8_tbl i8 LEFT JOIN (SELECT *, NULL::int AS d2 FROM int8_tbl i8b2, int4_tbl i4b2) b2 ON i8.q1 = b2.q1) ON b2.d2 = b1.q2) ON t1.f1 = b1.d1 LEFT JOIN int4_tbl i4 ON i8.q2 = i4.f1
-== 430
+== 432
 select t1.* from
   text_tbl t1
   left join (select *, '***'::text as d1 from int8_tbl i8b1) b1
@@ -2857,7 +2872,7 @@ select t1.* from
   on (i8.q2 = i4.f1)
 --
 SELECT t1.* FROM text_tbl t1 LEFT JOIN ((SELECT *, '***'::text AS d1 FROM int8_tbl i8b1) b1 LEFT JOIN (int8_tbl i8 LEFT JOIN (SELECT *, NULL::int AS d2 FROM int8_tbl i8b2, int4_tbl i4b2) b2 ON i8.q1 = b2.q1) ON b2.d2 = b1.q2) ON t1.f1 = b1.d1 LEFT JOIN int4_tbl i4 ON i8.q2 = i4.f1
-== 431
+== 433
 explain (verbose, costs off)
 select t1.* from
   text_tbl t1
@@ -2872,7 +2887,7 @@ select t1.* from
   on (i8.q2 = i4.f1)
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.* FROM text_tbl t1 LEFT JOIN ((SELECT *, '***'::text AS d1 FROM int8_tbl i8b1) b1 LEFT JOIN (int8_tbl i8 LEFT JOIN (SELECT *, NULL::int AS d2 FROM int8_tbl i8b2, int4_tbl i4b2 WHERE q1 = f1) b2 ON i8.q1 = b2.q1) ON b2.d2 = b1.q2) ON t1.f1 = b1.d1 LEFT JOIN int4_tbl i4 ON i8.q2 = i4.f1
-== 432
+== 434
 select t1.* from
   text_tbl t1
   left join (select *, '***'::text as d1 from int8_tbl i8b1) b1
@@ -2886,7 +2901,7 @@ select t1.* from
   on (i8.q2 = i4.f1)
 --
 SELECT t1.* FROM text_tbl t1 LEFT JOIN ((SELECT *, '***'::text AS d1 FROM int8_tbl i8b1) b1 LEFT JOIN (int8_tbl i8 LEFT JOIN (SELECT *, NULL::int AS d2 FROM int8_tbl i8b2, int4_tbl i4b2 WHERE q1 = f1) b2 ON i8.q1 = b2.q1) ON b2.d2 = b1.q2) ON t1.f1 = b1.d1 LEFT JOIN int4_tbl i4 ON i8.q2 = i4.f1
-== 433
+== 435
 explain (verbose, costs off)
 select * from
   text_tbl t1
@@ -2898,7 +2913,7 @@ select * from
   on i8.q1 = i4.f1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM text_tbl t1 JOIN int8_tbl i8 ON i8.q2 = 456 RIGHT JOIN text_tbl t2 ON t1.f1 = 'doh!' LEFT JOIN int4_tbl i4 ON i8.q1 = i4.f1
-== 434
+== 436
 select * from
   text_tbl t1
   inner join int8_tbl i8
@@ -2909,7 +2924,7 @@ select * from
   on i8.q1 = i4.f1
 --
 SELECT * FROM text_tbl t1 JOIN int8_tbl i8 ON i8.q2 = 456 RIGHT JOIN text_tbl t2 ON t1.f1 = 'doh!' LEFT JOIN int4_tbl i4 ON i8.q1 = i4.f1
-== 435
+== 437
 -- check handling of a variable-free qual for a non-commutable outer join
 explain (costs off)
 select nspname
@@ -2921,7 +2936,7 @@ left join
 ) ss2 on false
 --
 EXPLAIN (COSTS OFF) SELECT nspname FROM (SELECT 1 AS x) ss1 LEFT JOIN (SELECT n.nspname, c.relname FROM pg_class c LEFT JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r') ss2 ON false
-== 436
+== 438
 -- check handling of apparently-commutable outer joins with non-commutable
 -- joins between them
 explain (costs off)
@@ -2934,7 +2949,7 @@ select 1 from
   on ss2.b < i4.f1
 --
 EXPLAIN (COSTS OFF) SELECT 1 FROM int4_tbl i4 LEFT JOIN int8_tbl i8 ON i4.f1 IS NOT NULL LEFT JOIN (SELECT 1 AS a) ss1 ON NULL JOIN int4_tbl i42 ON ss1.a IS NULL OR i8.q1 <> i8.q2 RIGHT JOIN (SELECT 2 AS b) ss2 ON ss2.b < i4.f1
-== 437
+== 439
 |--
 -- test for appropriate join order in the presence of lateral references
 |--
@@ -2948,7 +2963,7 @@ select * from
 where t1.f1 = ss.f1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM text_tbl t1 LEFT JOIN int8_tbl i8 ON i8.q2 = 123, LATERAL (SELECT i8.q1, t2.f1 FROM text_tbl t2 LIMIT 1) ss WHERE t1.f1 = ss.f1
-== 438
+== 440
 select * from
   text_tbl t1
   left join int8_tbl i8
@@ -2957,7 +2972,7 @@ select * from
 where t1.f1 = ss.f1
 --
 SELECT * FROM text_tbl t1 LEFT JOIN int8_tbl i8 ON i8.q2 = 123, LATERAL (SELECT i8.q1, t2.f1 FROM text_tbl t2 LIMIT 1) ss WHERE t1.f1 = ss.f1
-== 439
+== 441
 explain (verbose, costs off)
 select * from
   text_tbl t1
@@ -2968,7 +2983,7 @@ select * from
 where t1.f1 = ss2.f1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM text_tbl t1 LEFT JOIN int8_tbl i8 ON i8.q2 = 123, LATERAL (SELECT i8.q1, t2.f1 FROM text_tbl t2 LIMIT 1) ss1, LATERAL (SELECT ss1.* FROM text_tbl t3 LIMIT 1) ss2 WHERE t1.f1 = ss2.f1
-== 440
+== 442
 select * from
   text_tbl t1
   left join int8_tbl i8
@@ -2978,7 +2993,7 @@ select * from
 where t1.f1 = ss2.f1
 --
 SELECT * FROM text_tbl t1 LEFT JOIN int8_tbl i8 ON i8.q2 = 123, LATERAL (SELECT i8.q1, t2.f1 FROM text_tbl t2 LIMIT 1) ss1, LATERAL (SELECT ss1.* FROM text_tbl t3 LIMIT 1) ss2 WHERE t1.f1 = ss2.f1
-== 441
+== 443
 explain (verbose, costs off)
 select 1 from
   text_tbl as tt1
@@ -2989,7 +3004,7 @@ select 1 from
 where tt1.f1 = ss1.c0
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM text_tbl tt1 JOIN text_tbl tt2 ON tt1.f1 = 'foo' LEFT JOIN text_tbl tt3 ON tt3.f1 = 'foo' LEFT JOIN text_tbl tt4 ON tt3.f1 = tt4.f1, LATERAL (SELECT tt4.f1 AS c0 FROM text_tbl tt5 LIMIT 1) ss1 WHERE tt1.f1 = ss1.c0
-== 442
+== 444
 select 1 from
   text_tbl as tt1
   inner join text_tbl as tt2 on (tt1.f1 = 'foo')
@@ -2999,7 +3014,7 @@ select 1 from
 where tt1.f1 = ss1.c0
 --
 SELECT 1 FROM text_tbl tt1 JOIN text_tbl tt2 ON tt1.f1 = 'foo' LEFT JOIN text_tbl tt3 ON tt3.f1 = 'foo' LEFT JOIN text_tbl tt4 ON tt3.f1 = tt4.f1, LATERAL (SELECT tt4.f1 AS c0 FROM text_tbl tt5 LIMIT 1) ss1 WHERE tt1.f1 = ss1.c0
-== 443
+== 445
 explain (verbose, costs off)
 select 1 from
   int4_tbl as i4
@@ -3010,7 +3025,7 @@ select 1 from
   lateral (select i4.f1, ss1.n from int8_tbl as i8 limit 1) as ss3
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM int4_tbl i4 JOIN ((SELECT 42 AS n FROM int4_tbl x1 LEFT JOIN int8_tbl x2 ON f1 = q1) ss1 RIGHT JOIN (SELECT 1 AS z) ss2 ON true) ON false, LATERAL (SELECT i4.f1, ss1.n FROM int8_tbl i8 LIMIT 1) ss3
-== 444
+== 446
 select 1 from
   int4_tbl as i4
   inner join
@@ -3020,7 +3035,7 @@ select 1 from
   lateral (select i4.f1, ss1.n from int8_tbl as i8 limit 1) as ss3
 --
 SELECT 1 FROM int4_tbl i4 JOIN ((SELECT 42 AS n FROM int4_tbl x1 LEFT JOIN int8_tbl x2 ON f1 = q1) ss1 RIGHT JOIN (SELECT 1 AS z) ss2 ON true) ON false, LATERAL (SELECT i4.f1, ss1.n FROM int8_tbl i8 LIMIT 1) ss3
-== 445
+== 447
 |--
 -- check a case where we formerly generated invalid parameterized paths
 |--
@@ -3028,11 +3043,11 @@ SELECT 1 FROM int4_tbl i4 JOIN ((SELECT 42 AS n FROM int4_tbl x1 LEFT JOIN int8_
 begin
 --
 BEGIN
-== 446
+== 448
 create temp table t (a int unique)
 --
 CREATE TEMPORARY TABLE t (a int UNIQUE)
-== 447
+== 449
 explain (costs off)
 select 1 from t t1
   join lateral (select t1.a from (select 1) foo offset 0) as s1 on true
@@ -3046,11 +3061,11 @@ select 1 from t t1
   on true
 --
 EXPLAIN (COSTS OFF) SELECT 1 FROM t t1 JOIN LATERAL (SELECT t1.a FROM (SELECT 1) foo OFFSET 0) s1 ON true JOIN (SELECT 1 FROM t t2 JOIN (t t3 LEFT JOIN (t t4 LEFT JOIN t t5 ON t4.a = 1) ON t3.a = t4.a) ON false WHERE t3.a = COALESCE(t5.a, 1)) s2 ON true
-== 448
+== 450
 rollback
 --
 ROLLBACK
-== 449
+== 451
 |--
 -- check a case in which a PlaceHolderVar forces join order
 |--
@@ -3067,7 +3082,7 @@ select ss2.* from
 where ss1.c2 = 0
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT ss2.* FROM int4_tbl i41 LEFT JOIN (int8_tbl i8 JOIN (SELECT i42.f1 AS c1, i43.f1 AS c2, 42 AS c3 FROM int4_tbl i42, int4_tbl i43) ss1 ON i8.q1 = ss1.c2) ON i41.f1 = ss1.c1, LATERAL (SELECT i41.*, i8.*, ss1.* FROM text_tbl LIMIT 1) ss2 WHERE ss1.c2 = 0
-== 450
+== 452
 select ss2.* from
   int4_tbl i41
   left join int8_tbl i8
@@ -3079,7 +3094,7 @@ select ss2.* from
 where ss1.c2 = 0
 --
 SELECT ss2.* FROM int4_tbl i41 LEFT JOIN (int8_tbl i8 JOIN (SELECT i42.f1 AS c1, i43.f1 AS c2, 42 AS c3 FROM int4_tbl i42, int4_tbl i43) ss1 ON i8.q1 = ss1.c2) ON i41.f1 = ss1.c1, LATERAL (SELECT i41.*, i8.*, ss1.* FROM text_tbl LIMIT 1) ss2 WHERE ss1.c2 = 0
-== 451
+== 453
 |--
 -- test successful handling of full join underneath left join (bug #14105)
 |--
@@ -3092,7 +3107,7 @@ select * from
   on (xx.id = coalesce(yy.id))
 --
 EXPLAIN (COSTS OFF) SELECT * FROM (SELECT 1 AS id) xx LEFT JOIN (tenk1 a1 FULL JOIN (SELECT 1 AS id) yy ON a1.unique1 = yy.id) ON xx.id = COALESCE(yy.id)
-== 452
+== 454
 select * from
   (select 1 as id) as xx
   left join
@@ -3100,7 +3115,7 @@ select * from
   on (xx.id = coalesce(yy.id))
 --
 SELECT * FROM (SELECT 1 AS id) xx LEFT JOIN (tenk1 a1 FULL JOIN (SELECT 1 AS id) yy ON a1.unique1 = yy.id) ON xx.id = COALESCE(yy.id)
-== 453
+== 455
 |--
 -- test ability to push constants through outer join clauses
 |--
@@ -3109,12 +3124,12 @@ explain (costs off)
   select * from int4_tbl a left join tenk1 b on f1 = unique2 where f1 = 0
 --
 EXPLAIN (COSTS OFF) SELECT * FROM int4_tbl a LEFT JOIN tenk1 b ON f1 = unique2 WHERE f1 = 0
-== 454
+== 456
 explain (costs off)
   select * from tenk1 a full join tenk1 b using(unique2) where unique2 = 42
 --
 EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a FULL JOIN tenk1 b USING (unique2) WHERE unique2 = 42
-== 455
+== 457
 |--
 -- test that quals attached to an outer join have correct semantics,
 -- specifically that they don't re-use expressions computed below the join;
@@ -3124,32 +3139,32 @@ EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a FULL JOIN tenk1 b USING (unique2) WHER
 set enable_hashjoin to off
 --
 SET enable_hashjoin TO OFF
-== 456
+== 458
 set enable_nestloop to off
 --
 SET enable_nestloop TO OFF
-== 457
+== 459
 explain (verbose, costs off)
   select a.q2, b.q1
     from int8_tbl a left join int8_tbl b on a.q2 = coalesce(b.q1, 1)
     where coalesce(b.q1, 1) > 0
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT a.q2, b.q1 FROM int8_tbl a LEFT JOIN int8_tbl b ON a.q2 = COALESCE(b.q1, 1) WHERE COALESCE(b.q1, 1) > 0
-== 458
+== 460
 select a.q2, b.q1
   from int8_tbl a left join int8_tbl b on a.q2 = coalesce(b.q1, 1)
   where coalesce(b.q1, 1) > 0
 --
 SELECT a.q2, b.q1 FROM int8_tbl a LEFT JOIN int8_tbl b ON a.q2 = COALESCE(b.q1, 1) WHERE COALESCE(b.q1, 1) > 0
-== 459
+== 461
 reset enable_hashjoin
 --
 RESET enable_hashjoin
-== 460
+== 462
 reset enable_nestloop
 --
 RESET enable_nestloop
-== 461
+== 463
 |--
 -- test join strength reduction with a SubPlan providing the proof
 |--
@@ -3160,13 +3175,13 @@ select a.unique1, b.unique2
   where (b.unique2, random() > 0) = any (select q1, random() > 0 from int8_tbl c where c.q1 < b.unique1)
 --
 EXPLAIN (COSTS OFF) SELECT a.unique1, b.unique2 FROM onek a LEFT JOIN onek b ON a.unique1 = b.unique2 WHERE (b.unique2, random() > 0) = ANY (SELECT q1, random() > 0 FROM int8_tbl c WHERE c.q1 < b.unique1)
-== 462
+== 464
 select a.unique1, b.unique2
   from onek a left join onek b on a.unique1 = b.unique2
   where (b.unique2, random() > 0) = any (select q1, random() > 0 from int8_tbl c where c.q1 < b.unique1)
 --
 SELECT a.unique1, b.unique2 FROM onek a LEFT JOIN onek b ON a.unique1 = b.unique2 WHERE (b.unique2, random() > 0) = ANY (SELECT q1, random() > 0 FROM int8_tbl c WHERE c.q1 < b.unique1)
-== 463
+== 465
 |--
 -- test full-join strength reduction
 |--
@@ -3177,39 +3192,39 @@ select a.unique1, b.unique2
   where a.unique1 = 42
 --
 EXPLAIN (COSTS OFF) SELECT a.unique1, b.unique2 FROM onek a FULL JOIN onek b ON a.unique1 = b.unique2 WHERE a.unique1 = 42
-== 464
+== 466
 select a.unique1, b.unique2
   from onek a full join onek b on a.unique1 = b.unique2
   where a.unique1 = 42
 --
 SELECT a.unique1, b.unique2 FROM onek a FULL JOIN onek b ON a.unique1 = b.unique2 WHERE a.unique1 = 42
-== 465
+== 467
 explain (costs off)
 select a.unique1, b.unique2
   from onek a full join onek b on a.unique1 = b.unique2
   where b.unique2 = 43
 --
 EXPLAIN (COSTS OFF) SELECT a.unique1, b.unique2 FROM onek a FULL JOIN onek b ON a.unique1 = b.unique2 WHERE b.unique2 = 43
-== 466
+== 468
 select a.unique1, b.unique2
   from onek a full join onek b on a.unique1 = b.unique2
   where b.unique2 = 43
 --
 SELECT a.unique1, b.unique2 FROM onek a FULL JOIN onek b ON a.unique1 = b.unique2 WHERE b.unique2 = 43
-== 467
+== 469
 explain (costs off)
 select a.unique1, b.unique2
   from onek a full join onek b on a.unique1 = b.unique2
   where a.unique1 = 42 and b.unique2 = 42
 --
 EXPLAIN (COSTS OFF) SELECT a.unique1, b.unique2 FROM onek a FULL JOIN onek b ON a.unique1 = b.unique2 WHERE a.unique1 = 42 AND b.unique2 = 42
-== 468
+== 470
 select a.unique1, b.unique2
   from onek a full join onek b on a.unique1 = b.unique2
   where a.unique1 = 42 and b.unique2 = 42
 --
 SELECT a.unique1, b.unique2 FROM onek a FULL JOIN onek b ON a.unique1 = b.unique2 WHERE a.unique1 = 42 AND b.unique2 = 42
-== 469
+== 471
 |--
 -- test result-RTE removal underneath a full join
 |--
@@ -3222,7 +3237,7 @@ full join
 on true
 --
 EXPLAIN (COSTS OFF) SELECT * FROM (SELECT * FROM int8_tbl i81 JOIN (VALUES (123, 2)) v(v1, v2) ON q2 = v1) ss1 FULL JOIN (SELECT * FROM (VALUES (456, 2)) w(v1, v2) JOIN int8_tbl i82 ON q2 = v1) ss2 ON true
-== 470
+== 472
 select * from
   (select * from int8_tbl i81 join (values(123,2)) v(v1,v2) on q2=v1) ss1
 full join
@@ -3230,7 +3245,7 @@ full join
 on true
 --
 SELECT * FROM (SELECT * FROM int8_tbl i81 JOIN (VALUES (123, 2)) v(v1, v2) ON q2 = v1) ss1 FULL JOIN (SELECT * FROM (VALUES (456, 2)) w(v1, v2) JOIN int8_tbl i82 ON q2 = v1) ss2 ON true
-== 471
+== 473
 |--
 -- test join removal
 |--
@@ -3238,68 +3253,68 @@ SELECT * FROM (SELECT * FROM int8_tbl i81 JOIN (VALUES (123, 2)) v(v1, v2) ON q2
 begin
 --
 BEGIN
-== 472
+== 474
 CREATE TEMP TABLE a (id int PRIMARY KEY, b_id int)
 --
 CREATE TEMPORARY TABLE a (id int PRIMARY KEY, b_id int)
-== 473
+== 475
 CREATE TEMP TABLE b (id int PRIMARY KEY, c_id int)
 --
 CREATE TEMPORARY TABLE b (id int PRIMARY KEY, c_id int)
-== 474
+== 476
 CREATE TEMP TABLE c (id int PRIMARY KEY)
 --
 CREATE TEMPORARY TABLE c (id int PRIMARY KEY)
-== 475
+== 477
 CREATE TEMP TABLE d (a int, b int)
 --
 CREATE TEMPORARY TABLE d (a int, b int)
-== 476
+== 478
 CREATE TEMP TABLE e (id1 int, id2 int, PRIMARY KEY(id1, id2))
 --
 CREATE TEMPORARY TABLE e (id1 int, id2 int, PRIMARY KEY (id1, id2))
-== 477
-INSERT INTO a VALUES (0, 0), (1, NULL)
---
-INSERT INTO a VALUES (0, 0), (1, NULL)
-== 478
-INSERT INTO b VALUES (0, 0), (1, NULL)
---
-INSERT INTO b VALUES (0, 0), (1, NULL)
 == 479
+INSERT INTO a VALUES (0, 0), (1, NULL)
+--
+INSERT INTO a VALUES (0, 0), (1, NULL)
+== 480
+INSERT INTO b VALUES (0, 0), (1, NULL)
+--
+INSERT INTO b VALUES (0, 0), (1, NULL)
+== 481
 INSERT INTO c VALUES (0), (1)
 --
 INSERT INTO c VALUES (0), (1)
-== 480
+== 482
 INSERT INTO d VALUES (1,3), (2,2), (3,1)
 --
 INSERT INTO d VALUES (1, 3), (2, 2), (3, 1)
-== 481
+== 483
 INSERT INTO e VALUES (0,0), (2,2), (3,1)
 --
 INSERT INTO e VALUES (0, 0), (2, 2), (3, 1)
-== 482
+== 484
 -- all these cases should be optimizable into a simple seqscan
 explain (costs off) SELECT a.* FROM a LEFT JOIN b ON a.b_id = b.id
 --
 EXPLAIN (COSTS OFF) SELECT a.* FROM a LEFT JOIN b ON a.b_id = b.id
-== 483
+== 485
 explain (costs off) SELECT b.* FROM b LEFT JOIN c ON b.c_id = c.id
 --
 EXPLAIN (COSTS OFF) SELECT b.* FROM b LEFT JOIN c ON b.c_id = c.id
-== 484
+== 486
 explain (costs off)
   SELECT a.* FROM a LEFT JOIN (b left join c on b.c_id = c.id)
   ON (a.b_id = b.id)
 --
 EXPLAIN (COSTS OFF) SELECT a.* FROM a LEFT JOIN (b LEFT JOIN c ON b.c_id = c.id) ON a.b_id = b.id
-== 485
+== 487
 explain (costs off)
   SELECT a.* FROM a LEFT JOIN b ON a.id = b.id
   LEFT JOIN e ON e.id1 = a.b_id AND b.c_id = e.id2
 --
 EXPLAIN (COSTS OFF) SELECT a.* FROM a LEFT JOIN b ON a.id = b.id LEFT JOIN e ON e.id1 = a.b_id AND b.c_id = e.id2
-== 486
+== 488
 -- check optimization of outer join within another special join
 explain (costs off)
 select id from a where id in (
@@ -3307,7 +3322,7 @@ select id from a where id in (
 )
 --
 EXPLAIN (COSTS OFF) SELECT id FROM a WHERE id IN (SELECT b.id FROM b LEFT JOIN c ON b.id = c.id)
-== 487
+== 489
 -- check optimization with oddly-nested outer joins
 explain (costs off)
 select a1.id from
@@ -3317,7 +3332,7 @@ select a1.id from
   on a2.id = a3.id
 --
 EXPLAIN (COSTS OFF) SELECT a1.id FROM a a1 LEFT JOIN a a2 ON true LEFT JOIN (a a3 LEFT JOIN a a4 ON a3.id = a4.id) ON a2.id = a3.id
-== 488
+== 490
 explain (costs off)
 select a1.id from
   (a a1 left join a a2 on a1.id = a2.id)
@@ -3326,7 +3341,7 @@ select a1.id from
   on a2.id = a3.id
 --
 EXPLAIN (COSTS OFF) SELECT a1.id FROM a a1 LEFT JOIN a a2 ON a1.id = a2.id LEFT JOIN (a a3 LEFT JOIN a a4 ON a3.id = a4.id) ON a2.id = a3.id
-== 489
+== 491
 explain (costs off)
 select 1 from a t1
     left join a t2 on true
@@ -3334,7 +3349,7 @@ select 1 from a t1
     left join a t4 on t2.id = t4.id and t2.id = t3.id
 --
 EXPLAIN (COSTS OFF) SELECT 1 FROM a t1 LEFT JOIN a t2 ON true JOIN a t3 ON true LEFT JOIN a t4 ON t2.id = t4.id AND t2.id = t3.id
-== 490
+== 492
 -- another example (bug #17781)
 explain (costs off)
 select ss1.f1
@@ -3350,7 +3365,7 @@ from int4_tbl as t1
     on false
 --
 EXPLAIN (COSTS OFF) SELECT ss1.f1 FROM int4_tbl t1 LEFT JOIN (int4_tbl t2 RIGHT JOIN int4_tbl t3 ON NULL LEFT JOIN (int4_tbl t4 RIGHT JOIN int8_tbl t5 ON NULL) ON t2.f1 = t4.f1 LEFT JOIN ((SELECT NULL AS f1 FROM int4_tbl t6) ss1 JOIN int8_tbl t7 ON NULL) ON t5.q1 = t7.q2) ON false
-== 491
+== 493
 -- variant with Var rather than PHV coming from t6
 explain (costs off)
 select ss1.f1
@@ -3366,7 +3381,7 @@ from int4_tbl as t1
     on false
 --
 EXPLAIN (COSTS OFF) SELECT ss1.f1 FROM int4_tbl t1 LEFT JOIN (int4_tbl t2 RIGHT JOIN int4_tbl t3 ON NULL LEFT JOIN (int4_tbl t4 RIGHT JOIN int8_tbl t5 ON NULL) ON t2.f1 = t4.f1 LEFT JOIN ((SELECT f1 FROM int4_tbl t6) ss1 JOIN int8_tbl t7 ON NULL) ON t5.q1 = t7.q2) ON false
-== 492
+== 494
 -- per further discussion of bug #17781
 explain (costs off)
 select ss1.x
@@ -3375,7 +3390,7 @@ from (select f1/2 as x from int4_tbl i4 left join a on a.id = i4.f1) ss1
 where current_user is not null
 --
 EXPLAIN (COSTS OFF) SELECT ss1.x FROM (SELECT f1 / 2 AS x FROM int4_tbl i4 LEFT JOIN a ON a.id = i4.f1) ss1 RIGHT JOIN int8_tbl i8 ON true WHERE current_user IS NOT NULL
-== 493
+== 495
 -- this is to add a Result node
 
 -- and further discussion of bug #17781
@@ -3388,7 +3403,7 @@ from int8_tbl t1
     on t2.q2 < t3.unique2
 --
 EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN onek t3 ON t2.q1 > t3.unique1) ON t1.q2 = t2.q2 LEFT JOIN onek t4 ON t2.q2 < t3.unique2
-== 494
+== 496
 -- bug #19460: we need to clean up RestrictInfos more than we had been doing
 explain (costs off)
 select * from
@@ -3402,7 +3417,7 @@ full join
 on lhs.id = rhs.id
 --
 EXPLAIN (COSTS OFF) SELECT * FROM (SELECT 1::int AS id) lhs FULL JOIN (SELECT dummy_source.id FROM (SELECT NULL::int AS id) dummy_source LEFT JOIN (SELECT a.id FROM a WHERE a.id = 42) sub ON sub.id = dummy_source.id) rhs ON lhs.id = rhs.id
-== 495
+== 497
 explain (costs off)
 select * from
   (select 1::int as id) as lhs
@@ -3415,7 +3430,7 @@ full join
 on lhs.id = rhs.id
 --
 EXPLAIN (COSTS OFF) SELECT * FROM (SELECT 1::int AS id) lhs FULL JOIN (SELECT dummy_source.id FROM (SELECT 2::int AS id) dummy_source LEFT JOIN (SELECT a.id FROM a) sub ON sub.id = dummy_source.id) rhs ON lhs.id = rhs.id
-== 496
+== 498
 -- More tests of correct placement of pseudoconstant quals
 
 -- simple constant-false condition
@@ -3426,7 +3441,7 @@ select * from int8_tbl t1 left join
 on t1.q1 = t2.q1
 --
 EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN int8_tbl t3 ON false LEFT JOIN int8_tbl t4 ON t2.q2 = t4.q2) ON t1.q1 = t2.q1
-== 497
+== 499
 -- deduce constant-false from an EquivalenceClass
 explain (costs off)
 select * from int8_tbl t1 left join
@@ -3434,8 +3449,8 @@ select * from int8_tbl t1 left join
    left join int8_tbl t4 on t2.q2 = t4.q2)
 on t1.q1 = t2.q1
 --
-EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN int8_tbl t3 ON (t2.q1 - t3.q2) = 0 AND (t2.q1 - t3.q2) = 1 LEFT JOIN int8_tbl t4 ON t2.q2 = t4.q2) ON t1.q1 = t2.q1
-== 498
+EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN int8_tbl t3 ON t2.q1 - t3.q2 = 0 AND t2.q1 - t3.q2 = 1 LEFT JOIN int8_tbl t4 ON t2.q2 = t4.q2) ON t1.q1 = t2.q1
+== 500
 -- pseudoconstant based on an outer-level Param
 explain (costs off)
 select exists(
@@ -3446,7 +3461,7 @@ select exists(
 ) from int4_tbl x0
 --
 EXPLAIN (COSTS OFF) SELECT EXISTS (SELECT * FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN int8_tbl t3 ON x0.f1 = 1 LEFT JOIN int8_tbl t4 ON t2.q2 = t4.q2) ON t1.q1 = t2.q1) FROM int4_tbl x0
-== 499
+== 501
 -- check that join removal works for a left join when joining a subquery
 -- that is guaranteed to be unique by its GROUP BY clause
 explain (costs off)
@@ -3454,14 +3469,14 @@ select d.* from d left join (select * from b group by b.id, b.c_id) s
   on d.a = s.id and d.b = s.c_id
 --
 EXPLAIN (COSTS OFF) SELECT d.* FROM d LEFT JOIN (SELECT * FROM b GROUP BY b.id, b.c_id) s ON d.a = s.id AND d.b = s.c_id
-== 500
+== 502
 -- similarly, but keying off a DISTINCT clause
 explain (costs off)
 select d.* from d left join (select distinct * from b) s
   on d.a = s.id and d.b = s.c_id
 --
 EXPLAIN (COSTS OFF) SELECT d.* FROM d LEFT JOIN (SELECT DISTINCT * FROM b) s ON d.a = s.id AND d.b = s.c_id
-== 501
+== 503
 -- join removal is not possible when the GROUP BY contains a column that is
 -- not in the join condition.  (Note: as of 9.6, we notice that b.id is a
 -- primary key and so drop b.c_id from the GROUP BY of the resulting plan;
@@ -3471,21 +3486,21 @@ select d.* from d left join (select * from b group by b.id, b.c_id) s
   on d.a = s.id
 --
 EXPLAIN (COSTS OFF) SELECT d.* FROM d LEFT JOIN (SELECT * FROM b GROUP BY b.id, b.c_id) s ON d.a = s.id
-== 502
+== 504
 -- similarly, but keying off a DISTINCT clause
 explain (costs off)
 select d.* from d left join (select distinct * from b) s
   on d.a = s.id
 --
 EXPLAIN (COSTS OFF) SELECT d.* FROM d LEFT JOIN (SELECT DISTINCT * FROM b) s ON d.a = s.id
-== 503
+== 505
 -- join removal is not possible here
 explain (costs off)
 select 1 from a t1
   left join (a t2 left join a t3 on t2.id = 1) on t2.id = 1
 --
 EXPLAIN (COSTS OFF) SELECT 1 FROM a t1 LEFT JOIN (a t2 LEFT JOIN a t3 ON t2.id = 1) ON t2.id = 1
-== 504
+== 506
 -- check join removal works when uniqueness of the join condition is enforced
 -- by a UNION
 explain (costs off)
@@ -3493,21 +3508,21 @@ select d.* from d left join (select id from a union select id from b) s
   on d.a = s.id
 --
 EXPLAIN (COSTS OFF) SELECT d.* FROM d LEFT JOIN (SELECT id FROM a UNION SELECT id FROM b) s ON d.a = s.id
-== 505
+== 507
 -- check join removal with a cross-type comparison operator
 explain (costs off)
 select i8.* from int8_tbl i8 left join (select f1 from int4_tbl group by f1) i4
   on i8.q1 = i4.f1
 --
 EXPLAIN (COSTS OFF) SELECT i8.* FROM int8_tbl i8 LEFT JOIN (SELECT f1 FROM int4_tbl GROUP BY f1) i4 ON i8.q1 = i4.f1
-== 506
+== 508
 -- check join removal with lateral references
 explain (costs off)
 select 1 from (select a.id FROM a left join b on a.b_id = b.id) q,
 			  lateral generate_series(1, q.id) gs(i) where q.id = gs.i
 --
 EXPLAIN (COSTS OFF) SELECT 1 FROM (SELECT a.id FROM a LEFT JOIN b ON a.b_id = b.id) q, LATERAL generate_series(1, q.id) gs(i) WHERE q.id = gs.i
-== 507
+== 509
 -- check join removal within RHS of an outer join
 explain (costs off)
 select c.id, ss.a from c
@@ -3515,7 +3530,7 @@ select c.id, ss.a from c
   on c.id = ss.a
 --
 EXPLAIN (COSTS OFF) SELECT c.id, ss.a FROM c LEFT JOIN (SELECT d.a FROM onerow, d LEFT JOIN b ON d.a = b.id) ss ON c.id = ss.a
-== 508
+== 510
 -- check the case when the placeholder relates to an outer join and its
 -- inner in the press field but actually uses only the outer side of the join
 explain (costs off)
@@ -3528,138 +3543,163 @@ SELECT q.val FROM b LEFT JOIN (
 ) AS q ON true
 --
 EXPLAIN (COSTS OFF) SELECT q.val FROM b LEFT JOIN (SELECT q1.z IS NOT NULL AS val FROM b LEFT JOIN (SELECT t1.b_id IS NOT NULL AS z FROM a t1 LEFT JOIN a t2 USING (id)) q1 ON true) q ON true
-== 509
+== 511
 CREATE TEMP TABLE parted_b (id int PRIMARY KEY) partition by range(id)
 --
 CREATE TEMPORARY TABLE parted_b (id int PRIMARY KEY) PARTITION BY RANGE (id)
-== 510
+== 512
 CREATE TEMP TABLE parted_b1 partition of parted_b for values from (0) to (10)
 --
 CREATE TEMPORARY TABLE parted_b1 PARTITION OF parted_b FOR VALUES FROM (0) TO (10)
-== 511
+== 513
 -- test join removals on a partitioned table
 explain (costs off)
 select a.* from a left join parted_b pb on a.b_id = pb.id
 --
 EXPLAIN (COSTS OFF) SELECT a.* FROM a LEFT JOIN parted_b pb ON a.b_id = pb.id
-== 512
+== 514
+-- test that clauses that still embed PHVs are not referencing the removed
+-- relation when rebuilt for a partition of the kept relation
+explain (costs off)
+select 1 from (select t1.id from parted_b t1 left join parted_b t2 on t1.id = t2.id) s
+where s.id = 1 group by ()
+--
+EXPLAIN (COSTS OFF) SELECT 1 FROM (SELECT t1.id FROM parted_b t1 LEFT JOIN parted_b t2 ON t1.id = t2.id) s WHERE s.id = 1 GROUP BY ()
+== 515
+explain (costs off)
+select 1 from parted_b t1
+  join (select t2.id from parted_b t2 left join parted_b t3 on t2.id = t3.id) s
+  on t1.id = s.id
+group by ()
+--
+EXPLAIN (COSTS OFF) SELECT 1 FROM parted_b t1 JOIN (SELECT t2.id FROM parted_b t2 LEFT JOIN parted_b t3 ON t2.id = t3.id) s ON t1.id = s.id GROUP BY ()
+== 516
+-- likewise for a PHV embedded in an OR join clause
+explain (costs off)
+select 1 from parted_b t1
+  join (select t2.id from parted_b t2 left join parted_b t3 on t2.id = t3.id) s
+  on (t1.id = 1 and s.id = 2) or (t1.id = 3 and s.id = 4)
+group by ()
+--
+EXPLAIN (COSTS OFF) SELECT 1 FROM parted_b t1 JOIN (SELECT t2.id FROM parted_b t2 LEFT JOIN parted_b t3 ON t2.id = t3.id) s ON (t1.id = 1 AND s.id = 2) OR (t1.id = 3 AND s.id = 4) GROUP BY ()
+== 517
 rollback
 --
 ROLLBACK
-== 513
+== 518
 create temp table parent (k int primary key, pd int)
 --
 CREATE TEMPORARY TABLE parent (k int PRIMARY KEY, pd int)
-== 514
+== 519
 create temp table child (k int unique, cd int)
 --
 CREATE TEMPORARY TABLE child (k int UNIQUE, cd int)
-== 515
+== 520
 insert into parent values (1, 10), (2, 20), (3, 30)
 --
 INSERT INTO parent VALUES (1, 10), (2, 20), (3, 30)
-== 516
+== 521
 insert into child values (1, 100), (4, 400)
 --
 INSERT INTO child VALUES (1, 100), (4, 400)
-== 517
+== 522
 -- this case is optimizable
 select p.* from parent p left join child c on (p.k = c.k)
 --
 SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k
-== 518
+== 523
 explain (costs off)
   select p.* from parent p left join child c on (p.k = c.k)
 --
 EXPLAIN (COSTS OFF) SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k
-== 519
+== 524
 -- this case is not
 select p.*, linked from parent p
   left join (select c.*, true as linked from child c) as ss
   on (p.k = ss.k)
 --
 SELECT p.*, linked FROM parent p LEFT JOIN (SELECT c.*, true AS linked FROM child c) ss ON p.k = ss.k
-== 520
+== 525
 explain (costs off)
   select p.*, linked from parent p
     left join (select c.*, true as linked from child c) as ss
     on (p.k = ss.k)
 --
 EXPLAIN (COSTS OFF) SELECT p.*, linked FROM parent p LEFT JOIN (SELECT c.*, true AS linked FROM child c) ss ON p.k = ss.k
-== 521
+== 526
 -- check for a 9.0rc1 bug: join removal breaks pseudoconstant qual handling
 select p.* from
   parent p left join child c on (p.k = c.k)
   where p.k = 1 and p.k = 2
 --
 SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k WHERE p.k = 1 AND p.k = 2
-== 522
+== 527
 explain (costs off)
 select p.* from
   parent p left join child c on (p.k = c.k)
   where p.k = 1 and p.k = 2
 --
 EXPLAIN (COSTS OFF) SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k WHERE p.k = 1 AND p.k = 2
-== 523
+== 528
 select p.* from
   (parent p left join child c on (p.k = c.k)) join parent x on p.k = x.k
   where p.k = 1 and p.k = 2
 --
 SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k JOIN parent x ON p.k = x.k WHERE p.k = 1 AND p.k = 2
-== 524
+== 529
 explain (costs off)
 select p.* from
   (parent p left join child c on (p.k = c.k)) join parent x on p.k = x.k
   where p.k = 1 and p.k = 2
 --
 EXPLAIN (COSTS OFF) SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k JOIN parent x ON p.k = x.k WHERE p.k = 1 AND p.k = 2
-== 525
+== 530
 -- bug 5255: this is not optimizable by join removal
 begin
 --
 BEGIN
-== 526
+== 531
 CREATE TEMP TABLE a (id int PRIMARY KEY)
 --
 CREATE TEMPORARY TABLE a (id int PRIMARY KEY)
-== 527
+== 532
 CREATE TEMP TABLE b (id int PRIMARY KEY, a_id int)
 --
 CREATE TEMPORARY TABLE b (id int PRIMARY KEY, a_id int)
-== 528
+== 533
 INSERT INTO a VALUES (0), (1)
 --
 INSERT INTO a VALUES (0), (1)
-== 529
+== 534
 INSERT INTO b VALUES (0, 0), (1, NULL)
 --
 INSERT INTO b VALUES (0, 0), (1, NULL)
-== 530
+== 535
 SELECT * FROM b LEFT JOIN a ON (b.a_id = a.id) WHERE (a.id IS NULL OR a.id > 0)
 --
 SELECT * FROM b LEFT JOIN a ON b.a_id = a.id WHERE a.id IS NULL OR a.id > 0
-== 531
+== 536
 SELECT b.* FROM b LEFT JOIN a ON (b.a_id = a.id) WHERE (a.id IS NULL OR a.id > 0)
 --
 SELECT b.* FROM b LEFT JOIN a ON b.a_id = a.id WHERE a.id IS NULL OR a.id > 0
-== 532
+== 537
 rollback
 --
 ROLLBACK
-== 533
+== 538
 -- another join removal bug: this is not optimizable, either
 begin
 --
 BEGIN
-== 534
+== 539
 create temp table innertab (id int8 primary key, dat1 int8)
 --
 CREATE TEMPORARY TABLE innertab (id int8 PRIMARY KEY, dat1 int8)
-== 535
+== 540
 insert into innertab values(123, 42)
 --
 INSERT INTO innertab VALUES (123, 42)
-== 536
+== 541
 SELECT * FROM
     (SELECT 1 AS x) ss1
   LEFT JOIN
@@ -3668,7 +3708,7 @@ SELECT * FROM
   ON true
 --
 SELECT * FROM (SELECT 1 AS x) ss1 LEFT JOIN (SELECT q1, q2, COALESCE(dat1, q1) AS y FROM int8_tbl LEFT JOIN innertab ON q2 = id) ss2 ON true
-== 537
+== 542
 -- join removal bug #17769: can't remove if there's a pushed-down reference
 EXPLAIN (COSTS OFF)
 SELECT q2 FROM
@@ -3677,7 +3717,7 @@ SELECT q2 FROM
  WHERE COALESCE(dat1, 0) = q1
 --
 EXPLAIN (COSTS OFF) SELECT q2 FROM (SELECT * FROM int8_tbl LEFT JOIN innertab ON q2 = id) ss WHERE COALESCE(dat1, 0) = q1
-== 538
+== 543
 -- join removal bug #17773: otherwise-removable PHV appears in a qual condition
 EXPLAIN (VERBOSE, COSTS OFF)
 SELECT q2 FROM
@@ -3687,7 +3727,7 @@ SELECT q2 FROM
  WHERE x >= x
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT q2 FROM (SELECT q2, 'constant'::text AS x FROM int8_tbl LEFT JOIN innertab ON q2 = id) ss RIGHT JOIN int4_tbl ON NULL WHERE x >= x
-== 539
+== 544
 -- join removal bug #17786: check that OR conditions are cleaned up
 EXPLAIN (COSTS OFF)
 SELECT f1, x
@@ -3697,20 +3737,20 @@ FROM int4_tbl
         ON tenk1.unique1 = ss1.x OR tenk1.unique2 = ss1.x
 --
 EXPLAIN (COSTS OFF) SELECT f1, x FROM int4_tbl JOIN ((SELECT 42 AS x FROM int8_tbl LEFT JOIN innertab ON q1 = id) ss1 RIGHT JOIN tenk1 ON NULL) ON tenk1.unique1 = ss1.x OR tenk1.unique2 = ss1.x
-== 540
+== 545
 rollback
 --
 ROLLBACK
-== 541
+== 546
 -- another join removal bug: we must clean up correctly when removing a PHV
 begin
 --
 BEGIN
-== 542
+== 547
 create temp table uniquetbl (f1 text unique)
 --
 CREATE TEMPORARY TABLE uniquetbl (f1 text UNIQUE)
-== 543
+== 548
 explain (costs off)
 select t1.* from
   uniquetbl as t1
@@ -3720,7 +3760,7 @@ select t1.* from
   on t2.d1 = t3.f1
 --
 EXPLAIN (COSTS OFF) SELECT t1.* FROM uniquetbl t1 LEFT JOIN (SELECT *, '***'::text AS d1 FROM uniquetbl) t2 ON t1.f1 = t2.f1 LEFT JOIN uniquetbl t3 ON t2.d1 = t3.f1
-== 544
+== 549
 explain (costs off)
 select t0.*
 from
@@ -3735,7 +3775,7 @@ from
 where ss.stringu2 !~* ss.case1
 --
 EXPLAIN (COSTS OFF) SELECT t0.* FROM text_tbl t0 LEFT JOIN (SELECT CASE t1.ten WHEN 0 THEN 'doh!'::text ELSE NULL::text END AS case1, t1.stringu2 FROM tenk1 t1 JOIN int4_tbl i4 ON i4.f1 = t1.unique2 LEFT JOIN uniquetbl u1 ON u1.f1 = t1.string4) ss ON t0.f1 = ss.case1 WHERE ss.stringu2 !~* ss.case1
-== 545
+== 550
 select t0.*
 from
  text_tbl t0
@@ -3749,24 +3789,24 @@ from
 where ss.stringu2 !~* ss.case1
 --
 SELECT t0.* FROM text_tbl t0 LEFT JOIN (SELECT CASE t1.ten WHEN 0 THEN 'doh!'::text ELSE NULL::text END AS case1, t1.stringu2 FROM tenk1 t1 JOIN int4_tbl i4 ON i4.f1 = t1.unique2 LEFT JOIN uniquetbl u1 ON u1.f1 = t1.string4) ss ON t0.f1 = ss.case1 WHERE ss.stringu2 !~* ss.case1
-== 546
+== 551
 rollback
 --
 ROLLBACK
-== 547
+== 552
 -- another join removal bug: we must clean up EquivalenceClasses too
 begin
 --
 BEGIN
-== 548
+== 553
 create temp table t (a int unique)
 --
 CREATE TEMPORARY TABLE t (a int UNIQUE)
-== 549
+== 554
 insert into t values (1)
 --
 INSERT INTO t VALUES (1)
-== 550
+== 555
 explain (costs off)
 select 1
 from t t1
@@ -3776,7 +3816,7 @@ from t t1
 where t1.a = s.c
 --
 EXPLAIN (COSTS OFF) SELECT 1 FROM t t1 LEFT JOIN (SELECT 2 AS c FROM t t2 LEFT JOIN t t3 ON t2.a = t3.a) s ON true WHERE t1.a = s.c
-== 551
+== 556
 select 1
 from t t1
   left join (select 2 as c
@@ -3785,25 +3825,25 @@ from t t1
 where t1.a = s.c
 --
 SELECT 1 FROM t t1 LEFT JOIN (SELECT 2 AS c FROM t t2 LEFT JOIN t t3 ON t2.a = t3.a) s ON true WHERE t1.a = s.c
-== 552
+== 557
 rollback
 --
 ROLLBACK
-== 553
+== 558
 -- check handling of semijoins after join removal: we must suppress
 -- unique-ification of known-constant values
 begin
 --
 BEGIN
-== 554
+== 559
 create temp table t (a int unique, b int)
 --
 CREATE TEMPORARY TABLE t (a int UNIQUE, b int)
-== 555
+== 560
 insert into t values (1, 2)
 --
 INSERT INTO t VALUES (1, 2)
-== 556
+== 561
 explain (verbose, costs off)
 select t1.a from t t1
   left join t t2 on t1.a = t2.a
@@ -3814,7 +3854,7 @@ where exists (select 1 from t t4
               where t1.a = t4.a and t3.a = t5.a and t4.a = 1)
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.a FROM t t1 LEFT JOIN t t2 ON t1.a = t2.a JOIN t t3 ON true WHERE EXISTS (SELECT 1 FROM t t4 JOIN t t5 ON t4.b = t5.b JOIN t t6 ON t5.b = t6.b WHERE t1.a = t4.a AND t3.a = t5.a AND t4.a = 1)
-== 557
+== 562
 select t1.a from t t1
   left join t t2 on t1.a = t2.a
        join t t3 on true
@@ -3824,98 +3864,98 @@ where exists (select 1 from t t4
               where t1.a = t4.a and t3.a = t5.a and t4.a = 1)
 --
 SELECT t1.a FROM t t1 LEFT JOIN t t2 ON t1.a = t2.a JOIN t t3 ON true WHERE EXISTS (SELECT 1 FROM t t4 JOIN t t5 ON t4.b = t5.b JOIN t t6 ON t5.b = t6.b WHERE t1.a = t4.a AND t3.a = t5.a AND t4.a = 1)
-== 558
+== 563
 rollback
 --
 ROLLBACK
-== 559
+== 564
 -- check handling of semijoins if all RHS columns are equated to constants: we
 -- should suppress unique-ification in this case.
 begin
 --
 BEGIN
-== 560
+== 565
 create temp table t (a int, b int)
 --
 CREATE TEMPORARY TABLE t (a int, b int)
-== 561
+== 566
 insert into t values (1, 2)
 --
 INSERT INTO t VALUES (1, 2)
-== 562
+== 567
 explain (costs off)
 select * from t t1, t t2 where exists
   (select 1 from t t3 where t1.a = t3.a and t2.b = t3.b and t3.a = 1 and t3.b = 2)
 --
 EXPLAIN (COSTS OFF) SELECT * FROM t t1, t t2 WHERE EXISTS (SELECT 1 FROM t t3 WHERE t1.a = t3.a AND t2.b = t3.b AND t3.a = 1 AND t3.b = 2)
-== 563
+== 568
 select * from t t1, t t2 where exists
   (select 1 from t t3 where t1.a = t3.a and t2.b = t3.b and t3.a = 1 and t3.b = 2)
 --
 SELECT * FROM t t1, t t2 WHERE EXISTS (SELECT 1 FROM t t3 WHERE t1.a = t3.a AND t2.b = t3.b AND t3.a = 1 AND t3.b = 2)
-== 564
+== 569
 rollback
 --
 ROLLBACK
-== 565
+== 570
 -- check handling of semijoin unique-ification for child relations if all RHS
 -- columns are equated to constants.
 begin
 --
 BEGIN
-== 566
+== 571
 create temp table p (a int, b int) partition by range (a)
 --
 CREATE TEMPORARY TABLE p (a int, b int) PARTITION BY RANGE (a)
-== 567
+== 572
 create temp table p1 partition of p for values from (0) to (10)
 --
 CREATE TEMPORARY TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (10)
-== 568
+== 573
 create temp table p2 partition of p for values from (10) to (20)
 --
 CREATE TEMPORARY TABLE p2 PARTITION OF p FOR VALUES FROM (10) TO (20)
-== 569
+== 574
 insert into p values (1, 2)
 --
 INSERT INTO p VALUES (1, 2)
-== 570
+== 575
 insert into p values (10, 20)
 --
 INSERT INTO p VALUES (10, 20)
-== 571
+== 576
 set enable_partitionwise_join to on
 --
 SET enable_partitionwise_join TO ON
-== 572
+== 577
 explain (costs off)
 select * from p t1 where exists
   (select 1 from p t2 where t1.a = t2.a and t1.a = 1)
 --
 EXPLAIN (COSTS OFF) SELECT * FROM p t1 WHERE EXISTS (SELECT 1 FROM p t2 WHERE t1.a = t2.a AND t1.a = 1)
-== 573
+== 578
 select * from p t1 where exists
   (select 1 from p t2 where t1.a = t2.a and t1.a = 1)
 --
 SELECT * FROM p t1 WHERE EXISTS (SELECT 1 FROM p t2 WHERE t1.a = t2.a AND t1.a = 1)
-== 574
+== 579
 rollback
 --
 ROLLBACK
-== 575
+== 580
 -- test cases where we can remove a join, but not a PHV computed at it
 begin
 --
 BEGIN
-== 576
+== 581
 create temp table t (a int unique, b int)
 --
 CREATE TEMPORARY TABLE t (a int UNIQUE, b int)
-== 577
+== 582
 insert into t values (1,1), (2,2)
 --
 INSERT INTO t VALUES (1, 1), (2, 2)
-== 578
+== 583
 explain (costs off)
 select 1
 from t t1
@@ -3926,7 +3966,7 @@ from t t1
 where s.a < s.c
 --
 EXPLAIN (COSTS OFF) SELECT 1 FROM t t1 LEFT JOIN (SELECT t2.a, 1 AS c FROM t t2 LEFT JOIN t t3 ON t2.a = t3.a) s ON true LEFT JOIN t t4 ON true WHERE s.a < s.c
-== 579
+== 584
 explain (costs off)
 select t1.a, s.*
 from t t1
@@ -3937,7 +3977,7 @@ from t t1
 where s.a < s.c
 --
 EXPLAIN (COSTS OFF) SELECT t1.a, s.* FROM t t1 LEFT JOIN LATERAL (SELECT t2.a, COALESCE(t1.a, 1) AS c FROM t t2 LEFT JOIN t t3 ON t2.a = t3.a) s ON true LEFT JOIN t t4 ON true WHERE s.a < s.c
-== 580
+== 585
 select t1.a, s.*
 from t t1
   left join lateral (select t2.a, coalesce(t1.a, 1) as c
@@ -3947,11 +3987,11 @@ from t t1
 where s.a < s.c
 --
 SELECT t1.a, s.* FROM t t1 LEFT JOIN LATERAL (SELECT t2.a, COALESCE(t1.a, 1) AS c FROM t t2 LEFT JOIN t t3 ON t2.a = t3.a) s ON true LEFT JOIN t t4 ON true WHERE s.a < s.c
-== 581
+== 586
 rollback
 --
 ROLLBACK
-== 582
+== 587
 -- test case to expose miscomputation of required relid set for a PHV
 explain (verbose, costs off)
 select i8.*, ss.v, t.unique2
@@ -3962,7 +4002,7 @@ select i8.*, ss.v, t.unique2
 where q2 = 456
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT i8.*, ss.v, t.unique2 FROM int8_tbl i8 LEFT JOIN int4_tbl i4 ON i4.f1 = 1 LEFT JOIN LATERAL (SELECT i4.f1 + 1 AS v) ss ON true LEFT JOIN tenk1 t ON t.unique2 = ss.v WHERE q2 = 456
-== 583
+== 588
 select i8.*, ss.v, t.unique2
   from int8_tbl i8
     left join int4_tbl i4 on i4.f1 = 1
@@ -3971,21 +4011,21 @@ select i8.*, ss.v, t.unique2
 where q2 = 456
 --
 SELECT i8.*, ss.v, t.unique2 FROM int8_tbl i8 LEFT JOIN int4_tbl i4 ON i4.f1 = 1 LEFT JOIN LATERAL (SELECT i4.f1 + 1 AS v) ss ON true LEFT JOIN tenk1 t ON t.unique2 = ss.v WHERE q2 = 456
-== 584
+== 589
 -- and check a related issue where we miscompute required relids for
 -- a PHV that's been translated to a child rel
 create temp table parttbl (a integer primary key) partition by range (a)
 --
 CREATE TEMPORARY TABLE parttbl (a int PRIMARY KEY) PARTITION BY RANGE (a)
-== 585
+== 590
 create temp table parttbl1 partition of parttbl for values from (1) to (100)
 --
 CREATE TEMPORARY TABLE parttbl1 PARTITION OF parttbl FOR VALUES FROM (1) TO (100)
-== 586
+== 591
 insert into parttbl values (11), (12)
 --
 INSERT INTO parttbl VALUES (11), (12)
-== 587
+== 592
 explain (costs off)
 select * from
   (select *, 12 as phv from parttbl) as ss
@@ -3993,33 +4033,33 @@ select * from
 where ss.a = ss.phv and f1 = 0
 --
 EXPLAIN (COSTS OFF) SELECT * FROM (SELECT *, 12 AS phv FROM parttbl) ss RIGHT JOIN int4_tbl ON true WHERE ss.a = ss.phv AND f1 = 0
-== 588
+== 593
 select * from
   (select *, 12 as phv from parttbl) as ss
   right join int4_tbl on true
 where ss.a = ss.phv and f1 = 0
 --
 SELECT * FROM (SELECT *, 12 AS phv FROM parttbl) ss RIGHT JOIN int4_tbl ON true WHERE ss.a = ss.phv AND f1 = 0
-== 589
+== 594
 -- bug #8444: we've historically allowed duplicate aliases within aliased JOINs
 
 select * from
   int8_tbl x join (int4_tbl x cross join int4_tbl y) j on q1 = f1
 --
 SELECT * FROM int8_tbl x JOIN (int4_tbl x CROSS JOIN int4_tbl y ) j ON q1 = f1
-== 590
+== 595
 -- error
 select * from
   int8_tbl x join (int4_tbl x cross join int4_tbl y) j on q1 = y.f1
 --
 SELECT * FROM int8_tbl x JOIN (int4_tbl x CROSS JOIN int4_tbl y ) j ON q1 = y.f1
-== 591
+== 596
 -- error
 select * from
   int8_tbl x join (int4_tbl x cross join int4_tbl y(ff)) j on q1 = f1
 --
 SELECT * FROM int8_tbl x JOIN (int4_tbl x CROSS JOIN int4_tbl y(ff) ) j ON q1 = f1
-== 592
+== 597
 -- ok
 
 |--
@@ -4030,33 +4070,33 @@ SELECT * FROM int8_tbl x JOIN (int4_tbl x CROSS JOIN int4_tbl y(ff) ) j ON q1 = 
 set enable_hashjoin to off
 --
 SET enable_hashjoin TO OFF
-== 593
+== 598
 set enable_mergejoin to off
 --
 SET enable_mergejoin TO OFF
-== 594
+== 599
 create table sj (a int unique, b int, c int unique)
 --
 CREATE TABLE sj (a int UNIQUE, b int, c int UNIQUE)
-== 595
+== 600
 insert into sj values (1, null, 2), (null, 2, null), (2, 1, 1)
 --
 INSERT INTO sj VALUES (1, NULL, 2), (NULL, 2, NULL), (2, 1, 1)
-== 596
+== 601
 analyze sj
 --
 ANALYZE sj
-== 597
+== 602
 -- Trivial self-join case.
 explain (costs off)
 select p.* from sj p, sj q where q.a = p.a and q.b = q.a - 1
 --
-EXPLAIN (COSTS OFF) SELECT p.* FROM sj p, sj q WHERE q.a = p.a AND q.b = (q.a - 1)
-== 598
+EXPLAIN (COSTS OFF) SELECT p.* FROM sj p, sj q WHERE q.a = p.a AND q.b = q.a - 1
+== 603
 select p.* from sj p, sj q where q.a = p.a and q.b = q.a - 1
 --
-SELECT p.* FROM sj p, sj q WHERE q.a = p.a AND q.b = (q.a - 1)
-== 599
+SELECT p.* FROM sj p, sj q WHERE q.a = p.a AND q.b = q.a - 1
+== 604
 -- Self-join removal performs after a subquery pull-up process and could remove
 -- such kind of self-join too. Check this option.
 explain (costs off)
@@ -4065,19 +4105,19 @@ where exists (select * from sj q
               where q.a = p.a and q.b < 10)
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj p WHERE EXISTS (SELECT * FROM sj q WHERE q.a = p.a AND q.b < 10)
-== 600
+== 605
 select * from sj p
 where exists (select * from sj q
               where q.a = p.a and q.b < 10)
 --
 SELECT * FROM sj p WHERE EXISTS (SELECT * FROM sj q WHERE q.a = p.a AND q.b < 10)
-== 601
+== 606
 -- Don't remove self-join for the case of equality of two different unique columns.
 explain (costs off)
 select * from sj t1, sj t2 where t1.a = t2.c and t1.b is not null
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj t1, sj t2 WHERE t1.a = t2.c AND t1.b IS NOT NULL
-== 602
+== 607
 -- Ensure that relations with TABLESAMPLE clauses are not considered as
 -- candidates to be removed
 explain (costs off)
@@ -4087,7 +4127,7 @@ select * from sj t1
     on t1.a = s.a
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj t1 JOIN LATERAL (SELECT * FROM sj TABLESAMPLE system(t1.b)) s ON t1.a = s.a
-== 603
+== 608
 -- Ensure that SJE does not form a self-referential lateral dependency
 explain (costs off)
 select * from sj t1
@@ -4097,7 +4137,7 @@ select * from sj t1
 where t1.a = s.a
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj t1 LEFT JOIN LATERAL (SELECT t1.a AS t1a, * FROM sj t2) s ON true WHERE t1.a = s.a
-== 604
+== 609
 -- Degenerated case.
 explain (costs off)
 select * from
@@ -4106,21 +4146,21 @@ select * from
 where q1.x = q2.y
 --
 EXPLAIN (COSTS OFF) SELECT * FROM (SELECT a AS x FROM sj WHERE false) q1, (SELECT a AS y FROM sj WHERE false) q2 WHERE q1.x = q2.y
-== 605
+== 610
 -- We can't use a cross-EC generated self join qual because of current logic of
 -- the generate_join_implied_equalities routine.
 explain (costs off)
 select * from sj t1, sj t2 where t1.a = t1.b and t1.b = t2.b and t2.b = t2.a
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj t1, sj t2 WHERE t1.a = t1.b AND t1.b = t2.b AND t2.b = t2.a
-== 606
+== 611
 explain (costs off)
 select * from sj t1, sj t2, sj t3
 where t1.a = t1.b and t1.b = t2.b and t2.b = t2.a and
       t1.b = t3.b and t3.b = t3.a
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj t1, sj t2, sj t3 WHERE t1.a = t1.b AND t1.b = t2.b AND t2.b = t2.a AND t1.b = t3.b AND t3.b = t3.a
-== 607
+== 612
 -- Double self-join removal.
 -- Use a condition on "b + 1", not on "b", for the second join, so that
 -- the equivalence class is different from the first one, and we can
@@ -4131,8 +4171,8 @@ from  sj t1
       join sj t2 on t1.a = t2.a and t1.b = t2.b
 	  join sj t3 on t2.a = t3.a and t2.b + 1 = t3.b + 1
 --
-EXPLAIN (COSTS OFF) SELECT * FROM sj t1 JOIN sj t2 ON t1.a = t2.a AND t1.b = t2.b JOIN sj t3 ON t2.a = t3.a AND (t2.b + 1) = (t3.b + 1)
-== 608
+EXPLAIN (COSTS OFF) SELECT * FROM sj t1 JOIN sj t2 ON t1.a = t2.a AND t1.b = t2.b JOIN sj t3 ON t2.a = t3.a AND t2.b + 1 = t3.b + 1
+== 613
 -- subselect that references the removed relation
 explain (costs off)
 select t1.a, (select a from sj where a = t2.a and a = t1.a)
@@ -4140,20 +4180,20 @@ from sj t1, sj t2
 where t1.a = t2.a
 --
 EXPLAIN (COSTS OFF) SELECT t1.a, (SELECT a FROM sj WHERE a = t2.a AND a = t1.a) FROM sj t1, sj t2 WHERE t1.a = t2.a
-== 609
+== 614
 -- self-join under outer join
 explain (costs off)
 select * from sj x join sj y on x.a = y.a
 left join int8_tbl z on x.a = z.q1
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj x JOIN sj y ON x.a = y.a LEFT JOIN int8_tbl z ON x.a = z.q1
-== 610
+== 615
 explain (costs off)
 select * from sj x join sj y on x.a = y.a
 left join int8_tbl z on y.a = z.q1
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj x JOIN sj y ON x.a = y.a LEFT JOIN int8_tbl z ON y.a = z.q1
-== 611
+== 616
 explain (costs off)
 select * from (
   select t1.*, t2.a as ax from sj t1 join sj t2
@@ -4163,8 +4203,8 @@ left join
   (select t3.* from sj t3, sj t4 where t3.c = t4.c) as q2
 on q1.ax = q2.a
 --
-EXPLAIN (COSTS OFF) SELECT * FROM (SELECT t1.*, t2.a AS ax FROM sj t1 JOIN sj t2 ON t1.a = t2.a AND (t1.c * t1.c) = (t2.c + 2) AND t2.b IS NULL) q1 LEFT JOIN (SELECT t3.* FROM sj t3, sj t4 WHERE t3.c = t4.c) q2 ON q1.ax = q2.a
-== 612
+EXPLAIN (COSTS OFF) SELECT * FROM (SELECT t1.*, t2.a AS ax FROM sj t1 JOIN sj t2 ON t1.a = t2.a AND t1.c * t1.c = t2.c + 2 AND t2.b IS NULL) q1 LEFT JOIN (SELECT t3.* FROM sj t3, sj t4 WHERE t3.c = t4.c) q2 ON q1.ax = q2.a
+== 617
 -- Test that placeholders are updated correctly after join removal
 explain (costs off)
 select * from (values (1)) x
@@ -4174,7 +4214,7 @@ left join (select coalesce(y.q1, 1) from int8_tbl y
 on true
 --
 EXPLAIN (COSTS OFF) SELECT * FROM (VALUES (1)) x LEFT JOIN (SELECT COALESCE(y.q1, 1) FROM int8_tbl y RIGHT JOIN (sj j1 JOIN sj j2 ON j1.a = j2.a) ON true) z ON true
-== 613
+== 618
 -- Test that references to the removed rel in lateral subqueries are replaced
 -- correctly after join removal
 explain (verbose, costs off)
@@ -4183,21 +4223,21 @@ select t3.a from sj t1
 	join lateral (select t1.a offset 0) t3 on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t3.a FROM sj t1 JOIN sj t2 ON t1.a = t2.a JOIN LATERAL (SELECT t1.a OFFSET 0) t3 ON true
-== 614
+== 619
 explain (verbose, costs off)
 select t3.a from sj t1
 	join sj t2 on t1.a = t2.a
 	join lateral (select * from (select t1.a offset 0) offset 0) t3 on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t3.a FROM sj t1 JOIN sj t2 ON t1.a = t2.a JOIN LATERAL (SELECT * FROM (SELECT t1.a OFFSET 0) OFFSET 0) t3 ON true
-== 615
+== 620
 explain (verbose, costs off)
 select t4.a from sj t1
 	join sj t2 on t1.a = t2.a
 	join lateral (select t3.a from sj t3, (select t1.a) offset 0) t4 on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t4.a FROM sj t1 JOIN sj t2 ON t1.a = t2.a JOIN LATERAL (SELECT t3.a FROM sj t3, (SELECT t1.a) OFFSET 0) t4 ON true
-== 616
+== 621
 -- Check updating of semi_rhs_exprs links from upper-level semi join to
 -- the removing relation
 explain (verbose, costs off)
@@ -4205,7 +4245,7 @@ select t1.a from sj t1 where t1.b in (
   select t2.b from sj t2 join sj t3 on t2.c=t3.c)
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.a FROM sj t1 WHERE t1.b IN (SELECT t2.b FROM sj t2 JOIN sj t3 ON t2.c = t3.c)
-== 617
+== 622
 |--
 -- SJE corner case: uniqueness of an inner is [partially] derived from
 -- baserestrictinfo clauses.
@@ -4215,29 +4255,29 @@ EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.a FROM sj t1 WHERE t1.b IN (SELECT t2.b F
 INSERT INTO sj VALUES (3, 1, 3)
 --
 INSERT INTO sj VALUES (3, 1, 3)
-== 618
+== 623
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 3
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 3
-== 619
+== 624
 -- Return one row
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 3
 --
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 3
-== 620
+== 625
 -- Remove SJ, define uniqueness by a constant
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 2
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 2
-== 621
+== 626
 -- Return one row
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 2
 --
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 2
-== 622
+== 627
 -- Remove SJ, define uniqueness by a constant expression
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2
@@ -4245,38 +4285,38 @@ WHERE j1.b = j2.b
   AND j1.a = (EXTRACT(DOW FROM current_timestamp(0))/15 + 3)::int
   AND (EXTRACT(DOW FROM current_timestamp(0))/15 + 3)::int = j2.a
 --
-EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = ((extract ('dow' FROM current_timestamp(0)) / 15) + 3)::int AND ((extract ('dow' FROM current_timestamp(0)) / 15) + 3)::int = j2.a
-== 623
+EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = (extract ('dow' FROM current_timestamp(0)) / 15 + 3)::int AND (extract ('dow' FROM current_timestamp(0)) / 15 + 3)::int = j2.a
+== 628
 -- Return one row
 SELECT * FROM sj j1, sj j2
 WHERE j1.b = j2.b
   AND j1.a = (EXTRACT(DOW FROM current_timestamp(0))/15 + 3)::int
   AND (EXTRACT(DOW FROM current_timestamp(0))/15 + 3)::int = j2.a
 --
-SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = ((extract ('dow' FROM current_timestamp(0)) / 15) + 3)::int AND ((extract ('dow' FROM current_timestamp(0)) / 15) + 3)::int = j2.a
-== 624
+SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = (extract ('dow' FROM current_timestamp(0)) / 15 + 3)::int AND (extract ('dow' FROM current_timestamp(0)) / 15 + 3)::int = j2.a
+== 629
 -- Remove SJ
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 1 AND j2.a = 1
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 1 AND j2.a = 1
-== 625
+== 630
 -- Return no rows
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 1 AND j2.a = 1
 --
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 1 AND j2.a = 1
-== 626
+== 631
 -- Shuffle a clause. Remove SJ
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 1 = j1.a AND j2.a = 1
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 1 = j1.a AND j2.a = 1
-== 627
+== 632
 -- Return no rows
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 1 = j1.a AND j2.a = 1
 --
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 1 = j1.a AND j2.a = 1
-== 628
+== 633
 -- SJE Corner case: a 'a.x=a.x' clause, have replaced with 'a.x IS NOT NULL'
 -- after SJ elimination it shouldn't be a mergejoinable clause.
 EXPLAIN (COSTS OFF)
@@ -4285,32 +4325,32 @@ FROM (SELECT t1.*, t2.a AS a1 FROM sj t1, sj t2 WHERE t1.b = t2.b) AS t3
 JOIN sj t4 ON (t4.a = t3.a) WHERE t3.a1 = 42
 --
 EXPLAIN (COSTS OFF) SELECT t4.* FROM (SELECT t1.*, t2.a AS a1 FROM sj t1, sj t2 WHERE t1.b = t2.b) t3 JOIN sj t4 ON t4.a = t3.a WHERE t3.a1 = 42
-== 629
+== 634
 SELECT t4.*
 FROM (SELECT t1.*, t2.a AS a1 FROM sj t1, sj t2 WHERE t1.b = t2.b) AS t3
 JOIN sj t4 ON (t4.a = t3.a) WHERE t3.a1 = 42
 --
 SELECT t4.* FROM (SELECT t1.*, t2.a AS a1 FROM sj t1, sj t2 WHERE t1.b = t2.b) t3 JOIN sj t4 ON t4.a = t3.a WHERE t3.a1 = 42
-== 630
+== 635
 -- Functional index
 CREATE UNIQUE INDEX sj_fn_idx ON sj((a * a))
 --
 CREATE UNIQUE INDEX sj_fn_idx ON sj USING btree ((a * a))
-== 631
+== 636
 -- Remove SJ
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2
 	WHERE j1.b = j2.b AND j1.a*j1.a = 1 AND j2.a*j2.a = 1
 --
-EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND (j1.a * j1.a) = 1 AND (j2.a * j2.a) = 1
-== 632
+EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a * j1.a = 1 AND j2.a * j2.a = 1
+== 637
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2
 	WHERE j1.b = j2.b AND j1.a*j1.a = 1 AND j2.a*j2.a = 2
 --
-EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND (j1.a * j1.a) = 1 AND (j2.a * j2.a) = 2
-== 633
+EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a * j1.a = 1 AND j2.a * j2.a = 2
+== 638
 -- Restriction contains expressions in both sides, Remove SJ.
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2
@@ -4318,16 +4358,16 @@ WHERE j1.b = j2.b
   AND (j1.a*j1.a) = (EXTRACT(DOW FROM current_timestamp(0))/15 + 3)::int
   AND (EXTRACT(DOW FROM current_timestamp(0))/15 + 3)::int = (j2.a*j2.a)
 --
-EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND (j1.a * j1.a) = ((extract ('dow' FROM current_timestamp(0)) / 15) + 3)::int AND ((extract ('dow' FROM current_timestamp(0)) / 15) + 3)::int = (j2.a * j2.a)
-== 634
+EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a * j1.a = (extract ('dow' FROM current_timestamp(0)) / 15 + 3)::int AND (extract ('dow' FROM current_timestamp(0)) / 15 + 3)::int = j2.a * j2.a
+== 639
 -- Empty set of rows should be returned
 SELECT * FROM sj j1, sj j2
 WHERE j1.b = j2.b
   AND (j1.a*j1.a) = (EXTRACT(DOW FROM current_timestamp(0))/15 + 3)::int
   AND (EXTRACT(DOW FROM current_timestamp(0))/15 + 3)::int = (j2.a*j2.a)
 --
-SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND (j1.a * j1.a) = ((extract ('dow' FROM current_timestamp(0)) / 15) + 3)::int AND ((extract ('dow' FROM current_timestamp(0)) / 15) + 3)::int = (j2.a * j2.a)
-== 635
+SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a * j1.a = (extract ('dow' FROM current_timestamp(0)) / 15 + 3)::int AND (extract ('dow' FROM current_timestamp(0)) / 15 + 3)::int = j2.a * j2.a
+== 640
 -- Restriction contains volatile function - disable SJE feature.
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2
@@ -4335,70 +4375,70 @@ WHERE j1.b = j2.b
   AND (j1.a*j1.c/3) = (random()/3 + 3)::int
   AND (random()/3 + 3)::int = (j2.a*j2.c/3)
 --
-EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND ((j1.a * j1.c) / 3) = ((random() / 3) + 3)::int AND ((random() / 3) + 3)::int = ((j2.a * j2.c) / 3)
-== 636
+EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a * j1.c / 3 = (random() / 3 + 3)::int AND (random() / 3 + 3)::int = j2.a * j2.c / 3
+== 641
 -- Return one row
 SELECT * FROM sj j1, sj j2
 WHERE j1.b = j2.b
   AND (j1.a*j1.c/3) = (random()/3 + 3)::int
   AND (random()/3 + 3)::int = (j2.a*j2.c/3)
 --
-SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND ((j1.a * j1.c) / 3) = ((random() / 3) + 3)::int AND ((random() / 3) + 3)::int = ((j2.a * j2.c) / 3)
-== 637
+SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a * j1.c / 3 = (random() / 3 + 3)::int AND (random() / 3 + 3)::int = j2.a * j2.c / 3
+== 642
 -- Multiple filters
 CREATE UNIQUE INDEX sj_temp_idx1 ON sj(a,b,c)
 --
 CREATE UNIQUE INDEX sj_temp_idx1 ON sj USING btree (a, b, c)
-== 638
+== 643
 -- Remove SJ
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2
 	WHERE j1.b = j2.b AND j1.a = 2 AND j1.c = 3 AND j2.a = 2 AND 3 = j2.c
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j1.c = 3 AND j2.a = 2 AND 3 = j2.c
-== 639
+== 644
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
 	SELECT * FROM sj j1, sj j2
 	WHERE j1.b = j2.b AND 2 = j1.a AND j1.c = 3 AND j2.a = 1 AND 3 = j2.c
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 2 = j1.a AND j1.c = 3 AND j2.a = 1 AND 3 = j2.c
-== 640
+== 645
 CREATE UNIQUE INDEX sj_temp_idx ON sj(a,b)
 --
 CREATE UNIQUE INDEX sj_temp_idx ON sj USING btree (a, b)
-== 641
+== 646
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2
-== 642
+== 647
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 2 = j2.a
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 2 = j2.a
-== 643
+== 648
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND (j1.a = 1 OR j2.a = 1)
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND (j1.a = 1 OR j2.a = 1)
-== 644
+== 649
 DROP INDEX sj_fn_idx, sj_temp_idx1, sj_temp_idx
 --
 DROP INDEX sj_fn_idx, sj_temp_idx1, sj_temp_idx
-== 645
+== 650
 -- Test that OR predicated are updated correctly after join removal
 CREATE TABLE tab_with_flag ( id INT PRIMARY KEY, is_flag SMALLINT)
 --
 CREATE TABLE tab_with_flag (id int PRIMARY KEY, is_flag smallint)
-== 646
+== 651
 CREATE INDEX idx_test_is_flag ON tab_with_flag (is_flag)
 --
 CREATE INDEX idx_test_is_flag ON tab_with_flag USING btree (is_flag)
-== 647
+== 652
 EXPLAIN (COSTS OFF)
 SELECT COUNT(*) FROM tab_with_flag
 WHERE
@@ -4406,44 +4446,44 @@ WHERE
 	AND id IN (SELECT id FROM tab_with_flag WHERE id IN (2, 3))
 --
 EXPLAIN (COSTS OFF) SELECT count(*) FROM tab_with_flag WHERE (is_flag IS NULL OR is_flag = 0) AND id IN (SELECT id FROM tab_with_flag WHERE id IN (2, 3))
-== 648
+== 653
 DROP TABLE tab_with_flag
 --
 DROP TABLE tab_with_flag
-== 649
+== 654
 -- HAVING clause
 explain (costs off)
 select p.b from sj p join sj q on p.a = q.a group by p.b having sum(p.a) = 1
 --
 EXPLAIN (COSTS OFF) SELECT p.b FROM sj p JOIN sj q ON p.a = q.a GROUP BY p.b HAVING sum(p.a) = 1
-== 650
+== 655
 -- update lateral references and range table entry reference
 explain (verbose, costs off)
 select 1 from (select x.* from sj x, sj y where x.a = y.a) q,
   lateral generate_series(1, q.a) gs(i)
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM (SELECT x.* FROM sj x, sj y WHERE x.a = y.a) q, LATERAL generate_series(1, q.a) gs(i)
-== 651
+== 656
 explain (verbose, costs off)
 select 1 from (select y.* from sj x, sj y where x.a = y.a) q,
   lateral generate_series(1, q.a) gs(i)
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM (SELECT y.* FROM sj x, sj y WHERE x.a = y.a) q, LATERAL generate_series(1, q.a) gs(i)
-== 652
+== 657
 -- Test that a non-EC-derived join clause is processed correctly. Use an
 -- outer join so that we can't form an EC.
 explain (costs off) select * from sj p join sj q on p.a = q.a
   left join sj r on p.a + q.a = r.a
 --
-EXPLAIN (COSTS OFF) SELECT * FROM sj p JOIN sj q ON p.a = q.a LEFT JOIN sj r ON (p.a + q.a) = r.a
-== 653
+EXPLAIN (COSTS OFF) SELECT * FROM sj p JOIN sj q ON p.a = q.a LEFT JOIN sj r ON p.a + q.a = r.a
+== 658
 -- FIXME this constant false filter doesn't look good. Should we merge
 -- equivalence classes?
 explain (costs off)
 select * from sj p, sj q where p.a = q.a and p.b = 1 and q.b = 2
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj p, sj q WHERE p.a = q.a AND p.b = 1 AND q.b = 2
-== 654
+== 659
 -- Check that attr_needed is updated correctly after self-join removal. In this
 -- test, the join of j1 with j2 is removed. k1.b is required at either j1 or j2.
 -- If this info is lost, join targetlist for (k1, k2) will not contain k1.b.
@@ -4453,73 +4493,73 @@ EXPLAIN (COSTS OFF) SELECT * FROM sj p, sj q WHERE p.a = q.a AND p.b = 1 AND q.b
 create table sk (a int, b int)
 --
 CREATE TABLE sk (a int, b int)
-== 655
+== 660
 create index on sk(a)
 --
 CREATE INDEX ON sk USING btree (a)
-== 656
+== 661
 set join_collapse_limit to 1
 --
 SET join_collapse_limit TO 1
-== 657
+== 662
 set enable_seqscan to off
 --
 SET enable_seqscan TO OFF
-== 658
+== 663
 explain (costs off) select 1 from
 	(sk k1 join sk k2 on k1.a = k2.a)
 	join (sj j1 join sj j2 on j1.a = j2.a) on j1.b = k1.b
 --
 EXPLAIN (COSTS OFF) SELECT 1 FROM sk k1 JOIN sk k2 ON k1.a = k2.a JOIN (sj j1 JOIN sj j2 ON j1.a = j2.a) ON j1.b = k1.b
-== 659
+== 664
 explain (costs off) select 1 from
 	(sk k1 join sk k2 on k1.a = k2.a)
 	join (sj j1 join sj j2 on j1.a = j2.a) on j2.b = k1.b
 --
 EXPLAIN (COSTS OFF) SELECT 1 FROM sk k1 JOIN sk k2 ON k1.a = k2.a JOIN (sj j1 JOIN sj j2 ON j1.a = j2.a) ON j2.b = k1.b
-== 660
+== 665
 reset join_collapse_limit
 --
 RESET join_collapse_limit
-== 661
+== 666
 reset enable_seqscan
 --
 RESET enable_seqscan
-== 662
+== 667
 -- Check that clauses from the join filter list is not lost on the self-join removal
 CREATE TABLE emp1 (id SERIAL PRIMARY KEY NOT NULL, code int)
 --
 CREATE TABLE emp1 (id serial PRIMARY KEY NOT NULL, code int)
-== 663
+== 668
 EXPLAIN (VERBOSE, COSTS OFF)
 SELECT * FROM emp1 e1, emp1 e2 WHERE e1.id = e2.id AND e2.code <> e1.code
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM emp1 e1, emp1 e2 WHERE e1.id = e2.id AND e2.code <> e1.code
-== 664
+== 669
 -- Shuffle self-joined relations. Only in the case of iterative deletion
 -- attempts explains of these queries will be identical.
 CREATE UNIQUE INDEX ON emp1((id*id))
 --
 CREATE UNIQUE INDEX ON emp1 USING btree ((id * id))
-== 665
+== 670
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3
 WHERE c1.id=c2.id AND c1.id*c2.id=c3.id*c3.id
 --
-EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c1.id = c2.id AND (c1.id * c2.id) = (c3.id * c3.id)
-== 666
+EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c1.id = c2.id AND c1.id * c2.id = c3.id * c3.id
+== 671
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3
 WHERE c1.id=c3.id AND c1.id*c3.id=c2.id*c2.id
 --
-EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c1.id = c3.id AND (c1.id * c3.id) = (c2.id * c2.id)
-== 667
+EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c1.id = c3.id AND c1.id * c3.id = c2.id * c2.id
+== 672
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3
 WHERE c3.id=c2.id AND c3.id*c2.id=c1.id*c1.id
 --
-EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c3.id = c2.id AND (c3.id * c2.id) = (c1.id * c1.id)
-== 668
+EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c3.id = c2.id AND c3.id * c2.id = c1.id * c1.id
+== 673
 -- Check the usage of a parse tree by the set operations (bug #18170)
 EXPLAIN (COSTS OFF)
 SELECT c1.code FROM emp1 c1 LEFT JOIN emp1 c2 ON c1.id = c2.id
@@ -4528,7 +4568,7 @@ EXCEPT ALL
 SELECT c3.code FROM emp1 c3
 --
 EXPLAIN (COSTS OFF) SELECT c1.code FROM emp1 c1 LEFT JOIN emp1 c2 ON c1.id = c2.id WHERE c2.id IS NOT NULL EXCEPT ALL SELECT c3.code FROM emp1 c3
-== 669
+== 674
 -- Check that SJE removes references from PHVs correctly
 explain (costs off)
 select * from emp1 t1 left join
@@ -4538,7 +4578,7 @@ select * from emp1 t1 left join
 on true
 --
 EXPLAIN (COSTS OFF) SELECT * FROM emp1 t1 LEFT JOIN (SELECT COALESCE(t3.code, 1) FROM emp1 t2 LEFT JOIN (emp1 t3 JOIN emp1 t4 ON t3.id = t4.id) ON true) ON true
-== 670
+== 675
 -- Try PHV, which could potentially be removed completely by SJE, but that's
 -- not implemented yet.
 explain (verbose, costs off)
@@ -4549,21 +4589,21 @@ select 1 from emp1 t1 left join
 where s1.x = 1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM emp1 t1 LEFT JOIN ((SELECT 1 AS x, * FROM emp1 t2) s1 JOIN (SELECT * FROM emp1 t3) s2 ON s1.id = s2.id) ON true WHERE s1.x = 1
-== 671
+== 676
 -- Check that PHVs do not impose any constraints on removing self joins
 explain (verbose, costs off)
 select * from emp1 t1 join emp1 t2 on t1.id = t2.id left join
     lateral (select t1.id as t1id, * from generate_series(1,1) t3) s on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM emp1 t1 JOIN emp1 t2 ON t1.id = t2.id LEFT JOIN LATERAL (SELECT t1.id AS t1id, * FROM generate_series(1, 1) t3) s ON true
-== 672
+== 677
 explain (verbose, costs off)
 select * from generate_series(1,10) t1(id) left join
     lateral (select t1.id as t1id, t2.id from emp1 t2 join emp1 t3 on t2.id = t3.id)
 on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM generate_series(1, 10) t1(id) LEFT JOIN LATERAL (SELECT t1.id AS t1id, t2.id FROM emp1 t2 JOIN emp1 t3 ON t2.id = t3.id) ON true
-== 673
+== 678
 -- This is a degenerate case of PHV usage: it is evaluated and needed inside
 -- a baserel scan operation that the SJE removes.  The PHV in this test should
 -- be in the filter of parameterized Index Scan: the replace_nestloop_params()
@@ -4574,20 +4614,20 @@ EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM generate_series(1, 10) t1(id) LEFT JO
 CREATE TABLE tbl_phv(x int, y int PRIMARY KEY)
 --
 CREATE TABLE tbl_phv (x int, y int PRIMARY KEY)
-== 674
+== 679
 CREATE INDEX tbl_phv_idx ON tbl_phv(x)
 --
 CREATE INDEX tbl_phv_idx ON tbl_phv USING btree (x)
-== 675
+== 680
 INSERT INTO tbl_phv (x, y)
   SELECT gs, gs FROM generate_series(1,100) AS gs
 --
 INSERT INTO tbl_phv (x, y) SELECT gs, gs FROM generate_series(1, 100) gs
-== 676
+== 681
 VACUUM ANALYZE tbl_phv
 --
 VACUUM (ANALYZE) tbl_phv
-== 677
+== 682
 EXPLAIN (COSTS OFF, VERBOSE)
 SELECT 1 FROM tbl_phv t1 LEFT JOIN
   (SELECT 1 extra, x, y FROM tbl_phv tl) t3 JOIN
@@ -4595,12 +4635,12 @@ SELECT 1 FROM tbl_phv t1 LEFT JOIN
   ON t4.y = t3.y
 ON true WHERE t3.extra IS NOT NULL AND t3.x = t1.x % 2
 --
-EXPLAIN (COSTS OFF, VERBOSE) SELECT 1 FROM tbl_phv t1 LEFT JOIN ((SELECT 1 AS extra, x, y FROM tbl_phv tl) t3 JOIN (SELECT y FROM tbl_phv tr) t4 ON t4.y = t3.y) ON true WHERE t3.extra IS NOT NULL AND t3.x = (t1.x % 2)
-== 678
+EXPLAIN (COSTS OFF, VERBOSE) SELECT 1 FROM tbl_phv t1 LEFT JOIN ((SELECT 1 AS extra, x, y FROM tbl_phv tl) t3 JOIN (SELECT y FROM tbl_phv tr) t4 ON t4.y = t3.y) ON true WHERE t3.extra IS NOT NULL AND t3.x = t1.x % 2
+== 683
 DROP TABLE IF EXISTS tbl_phv
 --
 DROP TABLE IF EXISTS tbl_phv
-== 679
+== 684
 -- Check that SJE replaces join clauses involving the removed rel correctly
 explain (costs off)
 select * from emp1 t1
@@ -4608,7 +4648,7 @@ select * from emp1 t1
     left join emp1 t3 on t1.id > 1 and t1.id < 2
 --
 EXPLAIN (COSTS OFF) SELECT * FROM emp1 t1 JOIN emp1 t2 ON t1.id = t2.id LEFT JOIN emp1 t3 ON t1.id > 1 AND t1.id < 2
-== 680
+== 685
 -- Check that SJE doesn't replace the target relation
 EXPLAIN (COSTS OFF)
 WITH t1 AS (SELECT * FROM emp1)
@@ -4616,7 +4656,7 @@ UPDATE emp1 SET code = t1.code + 1 FROM t1
 WHERE t1.id = emp1.id RETURNING emp1.id, emp1.code, t1.code
 --
 EXPLAIN (COSTS OFF) WITH t1 AS (SELECT * FROM emp1) UPDATE emp1 SET code = t1.code + 1 FROM t1 WHERE t1.id = emp1.id RETURNING emp1.id, emp1.code, t1.code
-== 681
+== 686
 -- Check that SJE correctly replaces relations in OR-clauses
 EXPLAIN (COSTS OFF)
 SELECT * FROM emp1 t1
@@ -4624,45 +4664,45 @@ SELECT * FROM emp1 t1
     LEFT JOIN emp1 t3 ON t1.code = 1 AND (t2.code = t3.code OR t2.code = 1)
 --
 EXPLAIN (COSTS OFF) SELECT * FROM emp1 t1 JOIN emp1 t2 ON t1.id = t2.id LEFT JOIN emp1 t3 ON t1.code = 1 AND (t2.code = t3.code OR t2.code = 1)
-== 682
+== 687
 INSERT INTO emp1 VALUES (1, 1), (2, 1)
 --
 INSERT INTO emp1 VALUES (1, 1), (2, 1)
-== 683
+== 688
 WITH t1 AS (SELECT * FROM emp1)
 UPDATE emp1 SET code = t1.code + 1 FROM t1
 WHERE t1.id = emp1.id RETURNING emp1.id, emp1.code, t1.code
 --
 WITH t1 AS (SELECT * FROM emp1) UPDATE emp1 SET code = t1.code + 1 FROM t1 WHERE t1.id = emp1.id RETURNING emp1.id, emp1.code, t1.code
-== 684
+== 689
 TRUNCATE emp1
 --
 TRUNCATE emp1
-== 685
+== 690
 EXPLAIN (COSTS OFF)
 UPDATE sj sq SET b = 1 FROM sj as sz WHERE sq.a = sz.a
 --
 EXPLAIN (COSTS OFF) UPDATE sj sq SET b = 1 FROM sj sz WHERE sq.a = sz.a
-== 686
+== 691
 CREATE RULE sj_del_rule AS ON DELETE TO sj
   DO INSTEAD
     UPDATE sj SET a = 1 WHERE a = old.a
 --
 CREATE RULE sj_del_rule AS ON DELETE TO sj DO INSTEAD UPDATE sj SET a = 1 WHERE a = old.a
-== 687
+== 692
 EXPLAIN (COSTS OFF) DELETE FROM sj
 --
 EXPLAIN (COSTS OFF) DELETE FROM sj
-== 688
+== 693
 DROP RULE sj_del_rule ON sj CASCADE
 --
 DROP RULE sj_del_rule ON sj CASCADE
-== 689
+== 694
 -- Check that SJE does not mistakenly omit qual clauses (bug #18187)
 insert into emp1 values (1, 1)
 --
 INSERT INTO emp1 VALUES (1, 1)
-== 690
+== 695
 explain (costs off)
 select 1 from emp1 full join
     (select * from emp1 t1 join
@@ -4672,7 +4712,7 @@ select 1 from emp1 full join
 where false
 --
 EXPLAIN (COSTS OFF) SELECT 1 FROM emp1 FULL JOIN (SELECT * FROM emp1 t1 JOIN (emp1 t2 JOIN emp1 t3 ON t2.id = t3.id) ON true WHERE false) s ON true WHERE false
-== 691
+== 696
 select 1 from emp1 full join
     (select * from emp1 t1 join
         emp1 t2 join emp1 t3 on t2.id = t3.id
@@ -4681,45 +4721,45 @@ select 1 from emp1 full join
 where false
 --
 SELECT 1 FROM emp1 FULL JOIN (SELECT * FROM emp1 t1 JOIN (emp1 t2 JOIN emp1 t3 ON t2.id = t3.id) ON true WHERE false) s ON true WHERE false
-== 692
+== 697
 -- Check that SJE does not mistakenly re-use knowledge of relation uniqueness
 -- made with different set of quals
 insert into emp1 values (2, 1)
 --
 INSERT INTO emp1 VALUES (2, 1)
-== 693
+== 698
 explain (costs off)
 select * from emp1 t1 where exists (select * from emp1 t2
                                     where t2.id = t1.code and t2.code > 0)
 --
 EXPLAIN (COSTS OFF) SELECT * FROM emp1 t1 WHERE EXISTS (SELECT * FROM emp1 t2 WHERE t2.id = t1.code AND t2.code > 0)
-== 694
+== 699
 select * from emp1 t1 where exists (select * from emp1 t2
                                     where t2.id = t1.code and t2.code > 0)
 --
 SELECT * FROM emp1 t1 WHERE EXISTS (SELECT * FROM emp1 t2 WHERE t2.id = t1.code AND t2.code > 0)
-== 695
+== 700
 -- We can remove the join even if we find the join can't duplicate rows and
 -- the base quals of each side are different.  In the following case we end up
 -- moving quals over to s1 to make it so it can't match any rows.
 create table sl(a int, b int, c int)
 --
 CREATE TABLE sl (a int, b int, c int)
-== 696
+== 701
 create unique index on sl(a, b)
 --
 CREATE UNIQUE INDEX ON sl USING btree (a, b)
-== 697
+== 702
 vacuum analyze sl
 --
 VACUUM (ANALYZE) sl
-== 698
+== 703
 -- Both sides are unique, but base quals are different
 explain (costs off)
 select * from sl t1, sl t2 where t1.a = t2.a and t1.b = 1 and t2.b = 2
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sl t1, sl t2 WHERE t1.a = t2.a AND t1.b = 1 AND t2.b = 2
-== 699
+== 704
 -- Check NullTest in baserestrictinfo list
 explain (costs off)
 select * from sl t1, sl t2
@@ -4729,7 +4769,7 @@ where t1.a = t2.a and t1.b = 1 and t2.b = 2
   and t1.a IS NOT NULL and t2.a IS NOT NULL
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sl t1, sl t2 WHERE t1.a = t2.a AND t1.b = 1 AND t2.b = 2 AND t1.c IS NOT NULL AND t2.c IS NOT NULL AND t2.b IS NOT NULL AND t1.b IS NOT NULL AND t1.a IS NOT NULL AND t2.a IS NOT NULL
-== 700
+== 705
 explain (verbose, costs off)
 select * from sl t1, sl t2
 where t1.b = t2.b and t2.a = 3 and t1.a = 3
@@ -4738,58 +4778,58 @@ where t1.b = t2.b and t2.a = 3 and t1.a = 3
   and t1.a IS NOT NULL and t2.a IS NOT NULL
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM sl t1, sl t2 WHERE t1.b = t2.b AND t2.a = 3 AND t1.a = 3 AND t1.c IS NOT NULL AND t2.c IS NOT NULL AND t2.b IS NOT NULL AND t1.b IS NOT NULL AND t1.a IS NOT NULL AND t2.a IS NOT NULL
-== 701
+== 706
 -- Join qual isn't mergejoinable, but inner is unique.
 EXPLAIN (COSTS OFF)
 SELECT n2.a FROM sj n1, sj n2 WHERE n1.a <> n2.a AND n2.a = 1
 --
 EXPLAIN (COSTS OFF) SELECT n2.a FROM sj n1, sj n2 WHERE n1.a <> n2.a AND n2.a = 1
-== 702
+== 707
 EXPLAIN (COSTS OFF)
 SELECT * FROM
 (SELECT n2.a FROM sj n1, sj n2 WHERE n1.a <> n2.a) q0, sl
 WHERE q0.a = 1
 --
 EXPLAIN (COSTS OFF) SELECT * FROM (SELECT n2.a FROM sj n1, sj n2 WHERE n1.a <> n2.a) q0, sl WHERE q0.a = 1
-== 703
+== 708
 -- Do not forget to replace relid in bare Var join clause (bug #19435)
 ALTER TABLE sl ADD COLUMN bool_col boolean
 --
 ALTER TABLE sl ADD COLUMN bool_col boolean
-== 704
+== 709
 EXPLAIN (COSTS OFF)
 SELECT 1 AS c1 FROM sl sl1 LEFT JOIN (sl AS sl2 NATURAL JOIN sl AS sl3)
   ON sl2.bool_col LEFT JOIN sl AS sl4 ON sl2.bool_col
 --
 EXPLAIN (COSTS OFF) SELECT 1 AS c1 FROM sl sl1 LEFT JOIN (sl sl2 NATURAL JOIN sl sl3) ON sl2.bool_col LEFT JOIN sl sl4 ON sl2.bool_col
-== 705
+== 710
 -- Check optimization disabling if it will violate special join conditions.
 -- Two identical joined relations satisfies self join removal conditions but
 -- stay in different special join infos.
 CREATE TABLE sj_t1 (id serial, a int)
 --
 CREATE TABLE sj_t1 (id serial, a int)
-== 706
+== 711
 CREATE TABLE sj_t2 (id serial, a int)
 --
 CREATE TABLE sj_t2 (id serial, a int)
-== 707
+== 712
 CREATE TABLE sj_t3 (id serial, a int)
 --
 CREATE TABLE sj_t3 (id serial, a int)
-== 708
+== 713
 CREATE TABLE sj_t4 (id serial, a int)
 --
 CREATE TABLE sj_t4 (id serial, a int)
-== 709
+== 714
 CREATE UNIQUE INDEX ON sj_t3 USING btree (a,id)
 --
 CREATE UNIQUE INDEX ON sj_t3 USING btree (a, id)
-== 710
+== 715
 CREATE UNIQUE INDEX ON sj_t2 USING btree (id)
 --
 CREATE UNIQUE INDEX ON sj_t2 USING btree (id)
-== 711
+== 716
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj_t1
 JOIN (
@@ -4810,7 +4850,7 @@ JOIN (
 ON sj_t1.id = _t2t3t4.id
 --
 EXPLAIN (COSTS OFF) SELECT * FROM sj_t1 JOIN (SELECT sj_t2.id AS id FROM sj_t2 WHERE EXISTS (SELECT true FROM sj_t3, sj_t4 WHERE sj_t3.a = 1 AND sj_t3.id = sj_t2.id)) t2t3t4 ON sj_t1.id = t2t3t4.id JOIN (SELECT sj_t2.id AS id FROM sj_t2 WHERE EXISTS (SELECT true FROM sj_t3, sj_t4 WHERE sj_t3.a = 1 AND sj_t3.id = sj_t2.id)) _t2t3t4 ON sj_t1.id = _t2t3t4.id
-== 712
+== 717
 |--
 -- Test RowMarks-related code
 |--
@@ -4820,15 +4860,15 @@ EXPLAIN (COSTS OFF)
 SELECT a1.a FROM sj a1,sj a2 WHERE (a1.a=a2.a) FOR UPDATE
 --
 EXPLAIN (COSTS OFF) SELECT a1.a FROM sj a1, sj a2 WHERE a1.a = a2.a FOR UPDATE
-== 713
+== 718
 reset enable_hashjoin
 --
 RESET enable_hashjoin
-== 714
+== 719
 reset enable_mergejoin
 --
 RESET enable_mergejoin
-== 715
+== 720
 |--
 -- Test hints given on incorrect column references are useful
 |--
@@ -4837,25 +4877,25 @@ select t1.uunique1 from
   tenk1 t1 join tenk2 t2 on t1.two = t2.two
 --
 SELECT t1.uunique1 FROM tenk1 t1 JOIN tenk2 t2 ON t1.two = t2.two
-== 716
+== 721
 -- error, prefer "t1" suggestion
 select t2.uunique1 from
   tenk1 t1 join tenk2 t2 on t1.two = t2.two
 --
 SELECT t2.uunique1 FROM tenk1 t1 JOIN tenk2 t2 ON t1.two = t2.two
-== 717
+== 722
 -- error, prefer "t2" suggestion
 select uunique1 from
   tenk1 t1 join tenk2 t2 on t1.two = t2.two
 --
 SELECT uunique1 FROM tenk1 t1 JOIN tenk2 t2 ON t1.two = t2.two
-== 718
+== 723
 -- error, suggest both at once
 select ctid from
   tenk1 t1 join tenk2 t2 on t1.two = t2.two
 --
 SELECT ctid FROM tenk1 t1 JOIN tenk2 t2 ON t1.two = t2.two
-== 719
+== 724
 -- error, need qualification
 
 |--
@@ -4869,7 +4909,7 @@ select atts.relid::regclass, s.* from pg_stats s join
     schemaname != 'pg_catalog'
 --
 SELECT atts.relid::regclass, s.* FROM pg_stats s JOIN pg_attribute a ON s.attname = a.attname AND s.tablename = a.attrelid::regclass::text JOIN (SELECT unnest(indkey) AS attnum, indexrelid FROM pg_index i) atts ON atts.attnum = a.attnum WHERE schemaname <> 'pg_catalog'
-== 720
+== 725
 -- Test bug in rangetable flattening
 explain (verbose, costs off)
 select 1 from
@@ -4877,7 +4917,7 @@ select 1 from
 where false
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM (SELECT * FROM int8_tbl WHERE q1 <> (SELECT 42) OFFSET 0) ss WHERE false
-== 721
+== 726
 |--
 -- Test LATERAL
 |--
@@ -4886,72 +4926,72 @@ select unique2, x.*
 from tenk1 a, lateral (select * from int4_tbl b where f1 = a.unique1) x
 --
 SELECT unique2, x.* FROM tenk1 a, LATERAL (SELECT * FROM int4_tbl b WHERE f1 = a.unique1) x
-== 722
+== 727
 explain (costs off)
   select unique2, x.*
   from tenk1 a, lateral (select * from int4_tbl b where f1 = a.unique1) x
 --
 EXPLAIN (COSTS OFF) SELECT unique2, x.* FROM tenk1 a, LATERAL (SELECT * FROM int4_tbl b WHERE f1 = a.unique1) x
-== 723
+== 728
 select unique2, x.*
 from int4_tbl x, lateral (select unique2 from tenk1 where f1 = unique1) ss
 --
 SELECT unique2, x.* FROM int4_tbl x, LATERAL (SELECT unique2 FROM tenk1 WHERE f1 = unique1) ss
-== 724
+== 729
 explain (costs off)
   select unique2, x.*
   from int4_tbl x, lateral (select unique2 from tenk1 where f1 = unique1) ss
 --
 EXPLAIN (COSTS OFF) SELECT unique2, x.* FROM int4_tbl x, LATERAL (SELECT unique2 FROM tenk1 WHERE f1 = unique1) ss
-== 725
+== 730
 explain (costs off)
   select unique2, x.*
   from int4_tbl x cross join lateral (select unique2 from tenk1 where f1 = unique1) ss
 --
 EXPLAIN (COSTS OFF) SELECT unique2, x.* FROM int4_tbl x CROSS JOIN LATERAL (SELECT unique2 FROM tenk1 WHERE f1 = unique1) ss
-== 726
+== 731
 select unique2, x.*
 from int4_tbl x left join lateral (select unique1, unique2 from tenk1 where f1 = unique1) ss on true
 --
 SELECT unique2, x.* FROM int4_tbl x LEFT JOIN LATERAL (SELECT unique1, unique2 FROM tenk1 WHERE f1 = unique1) ss ON true
-== 727
+== 732
 explain (costs off)
   select unique2, x.*
   from int4_tbl x left join lateral (select unique1, unique2 from tenk1 where f1 = unique1) ss on true
 --
 EXPLAIN (COSTS OFF) SELECT unique2, x.* FROM int4_tbl x LEFT JOIN LATERAL (SELECT unique1, unique2 FROM tenk1 WHERE f1 = unique1) ss ON true
-== 728
+== 733
 -- check scoping of lateral versus parent references
 -- the first of these should return int8_tbl.q2, the second int8_tbl.q1
 select *, (select r from (select q1 as q2) x, (select q2 as r) y) from int8_tbl
 --
 SELECT *, (SELECT r FROM (SELECT q1 AS q2) x, (SELECT q2 AS r) y) FROM int8_tbl
-== 729
+== 734
 select *, (select r from (select q1 as q2) x, lateral (select q2 as r) y) from int8_tbl
 --
 SELECT *, (SELECT r FROM (SELECT q1 AS q2) x, LATERAL (SELECT q2 AS r) y) FROM int8_tbl
-== 730
+== 735
 -- lateral with function in FROM
 select count(*) from tenk1 a, lateral generate_series(1,two) g
 --
 SELECT count(*) FROM tenk1 a, LATERAL generate_series(1, two) g
-== 731
+== 736
 explain (costs off)
   select count(*) from tenk1 a, lateral generate_series(1,two) g
 --
 EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, LATERAL generate_series(1, two) g
-== 732
+== 737
 explain (costs off)
   select count(*) from tenk1 a cross join lateral generate_series(1,two) g
 --
 EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a CROSS JOIN LATERAL generate_series(1, two) g
-== 733
+== 738
 -- don't need the explicit LATERAL keyword for functions
 explain (costs off)
   select count(*) from tenk1 a, generate_series(1,two) g
 --
 EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, generate_series(1, two) g
-== 734
+== 739
 -- lateral with UNION ALL subselect
 explain (costs off)
   select * from generate_series(100,200) g,
@@ -4959,37 +4999,37 @@ explain (costs off)
              select * from int8_tbl b where g = q2) ss
 --
 EXPLAIN (COSTS OFF) SELECT * FROM generate_series(100, 200) g, LATERAL (SELECT * FROM int8_tbl a WHERE g = q1 UNION ALL SELECT * FROM int8_tbl b WHERE g = q2) ss
-== 735
+== 740
 select * from generate_series(100,200) g,
   lateral (select * from int8_tbl a where g = q1 union all
            select * from int8_tbl b where g = q2) ss
 --
 SELECT * FROM generate_series(100, 200) g, LATERAL (SELECT * FROM int8_tbl a WHERE g = q1 UNION ALL SELECT * FROM int8_tbl b WHERE g = q2) ss
-== 736
+== 741
 -- lateral with VALUES
 explain (costs off)
   select count(*) from tenk1 a,
     tenk1 b join lateral (values(a.unique1)) ss(x) on b.unique2 = ss.x
 --
 EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, tenk1 b JOIN LATERAL (VALUES (a.unique1)) ss(x) ON b.unique2 = ss.x
-== 737
+== 742
 select count(*) from tenk1 a,
   tenk1 b join lateral (values(a.unique1)) ss(x) on b.unique2 = ss.x
 --
 SELECT count(*) FROM tenk1 a, tenk1 b JOIN LATERAL (VALUES (a.unique1)) ss(x) ON b.unique2 = ss.x
-== 738
+== 743
 -- lateral with VALUES, no flattening possible
 explain (costs off)
   select count(*) from tenk1 a,
     tenk1 b join lateral (values(a.unique1),(-1)) ss(x) on b.unique2 = ss.x
 --
 EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, tenk1 b JOIN LATERAL (VALUES (a.unique1), (-1)) ss(x) ON b.unique2 = ss.x
-== 739
+== 744
 select count(*) from tenk1 a,
   tenk1 b join lateral (values(a.unique1),(-1)) ss(x) on b.unique2 = ss.x
 --
 SELECT count(*) FROM tenk1 a, tenk1 b JOIN LATERAL (VALUES (a.unique1), (-1)) ss(x) ON b.unique2 = ss.x
-== 740
+== 745
 -- lateral injecting a strange outer join condition
 explain (costs off)
   select * from int8_tbl a,
@@ -4998,116 +5038,116 @@ explain (costs off)
   order by a.q1, a.q2, x.q1, x.q2, ss.z
 --
 EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl a, int8_tbl x LEFT JOIN LATERAL (SELECT a.q1 FROM int4_tbl y) ss(z) ON x.q2 = ss.z ORDER BY a.q1, a.q2, x.q1, x.q2, ss.z
-== 741
+== 746
 select * from int8_tbl a,
   int8_tbl x left join lateral (select a.q1 from int4_tbl y) ss(z)
     on x.q2 = ss.z
   order by a.q1, a.q2, x.q1, x.q2, ss.z
 --
 SELECT * FROM int8_tbl a, int8_tbl x LEFT JOIN LATERAL (SELECT a.q1 FROM int4_tbl y) ss(z) ON x.q2 = ss.z ORDER BY a.q1, a.q2, x.q1, x.q2, ss.z
-== 742
+== 747
 -- lateral reference to a join alias variable
 select * from (select f1/2 as x from int4_tbl) ss1 join int4_tbl i4 on x = f1,
   lateral (select x) ss2(y)
 --
 SELECT * FROM (SELECT f1 / 2 AS x FROM int4_tbl) ss1 JOIN int4_tbl i4 ON x = f1, LATERAL (SELECT x) ss2(y)
-== 743
+== 748
 select * from (select f1 as x from int4_tbl) ss1 join int4_tbl i4 on x = f1,
   lateral (values(x)) ss2(y)
 --
 SELECT * FROM (SELECT f1 AS x FROM int4_tbl) ss1 JOIN int4_tbl i4 ON x = f1, LATERAL (VALUES (x)) ss2(y)
-== 744
+== 749
 select * from ((select f1/2 as x from int4_tbl) ss1 join int4_tbl i4 on x = f1) j,
   lateral (select x) ss2(y)
 --
 SELECT * FROM ((SELECT f1 / 2 AS x FROM int4_tbl) ss1 JOIN int4_tbl i4 ON x = f1 ) j, LATERAL (SELECT x) ss2(y)
-== 745
+== 750
 -- lateral references requiring pullup
 select * from (values(1)) x(lb),
   lateral generate_series(lb,4) x4
 --
 SELECT * FROM (VALUES (1)) x(lb), LATERAL generate_series(lb, 4) x4
-== 746
+== 751
 select * from (select f1/1000000000 from int4_tbl) x(lb),
   lateral generate_series(lb,4) x4
 --
 SELECT * FROM (SELECT f1 / 1000000000 FROM int4_tbl) x(lb), LATERAL generate_series(lb, 4) x4
-== 747
+== 752
 select * from (values(1)) x(lb),
   lateral (values(lb)) y(lbcopy)
 --
 SELECT * FROM (VALUES (1)) x(lb), LATERAL (VALUES (lb)) y(lbcopy)
-== 748
+== 753
 select * from (values(1)) x(lb),
   lateral (select lb from int4_tbl) y(lbcopy)
 --
 SELECT * FROM (VALUES (1)) x(lb), LATERAL (SELECT lb FROM int4_tbl) y(lbcopy)
-== 749
+== 754
 select * from
   int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1,
   lateral (values(x.q1,y.q1,y.q2)) v(xq1,yq1,yq2)
 --
 SELECT * FROM int8_tbl x LEFT JOIN (SELECT q1, COALESCE(q2, 0) AS q2 FROM int8_tbl) y ON x.q2 = y.q1, LATERAL (VALUES (x.q1, y.q1, y.q2)) v(xq1, yq1, yq2)
-== 750
+== 755
 select * from
   int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1,
   lateral (select x.q1,y.q1,y.q2) v(xq1,yq1,yq2)
 --
 SELECT * FROM int8_tbl x LEFT JOIN (SELECT q1, COALESCE(q2, 0) AS q2 FROM int8_tbl) y ON x.q2 = y.q1, LATERAL (SELECT x.q1, y.q1, y.q2) v(xq1, yq1, yq2)
-== 751
+== 756
 select x.* from
   int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1,
   lateral (select x.q1,y.q1,y.q2) v(xq1,yq1,yq2)
 --
 SELECT x.* FROM int8_tbl x LEFT JOIN (SELECT q1, COALESCE(q2, 0) AS q2 FROM int8_tbl) y ON x.q2 = y.q1, LATERAL (SELECT x.q1, y.q1, y.q2) v(xq1, yq1, yq2)
-== 752
+== 757
 select v.* from
   (int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1)
   left join int4_tbl z on z.f1 = x.q2,
   lateral (select x.q1,y.q1 union all select x.q2,y.q2) v(vx,vy)
 --
 SELECT v.* FROM int8_tbl x LEFT JOIN (SELECT q1, COALESCE(q2, 0) AS q2 FROM int8_tbl) y ON x.q2 = y.q1 LEFT JOIN int4_tbl z ON z.f1 = x.q2, LATERAL (SELECT x.q1, y.q1 UNION ALL SELECT x.q2, y.q2) v(vx, vy)
-== 753
+== 758
 select v.* from
   (int8_tbl x left join (select q1,(select coalesce(q2,0)) q2 from int8_tbl) y on x.q2 = y.q1)
   left join int4_tbl z on z.f1 = x.q2,
   lateral (select x.q1,y.q1 union all select x.q2,y.q2) v(vx,vy)
 --
 SELECT v.* FROM int8_tbl x LEFT JOIN (SELECT q1, (SELECT COALESCE(q2, 0)) AS q2 FROM int8_tbl) y ON x.q2 = y.q1 LEFT JOIN int4_tbl z ON z.f1 = x.q2, LATERAL (SELECT x.q1, y.q1 UNION ALL SELECT x.q2, y.q2) v(vx, vy)
-== 754
+== 759
 select v.* from
   (int8_tbl x left join (select q1,(select coalesce(q2,0)) q2 from int8_tbl) y on x.q2 = y.q1)
   left join int4_tbl z on z.f1 = x.q2,
   lateral (select x.q1,y.q1 from onerow union all select x.q2,y.q2 from onerow) v(vx,vy)
 --
 SELECT v.* FROM int8_tbl x LEFT JOIN (SELECT q1, (SELECT COALESCE(q2, 0)) AS q2 FROM int8_tbl) y ON x.q2 = y.q1 LEFT JOIN int4_tbl z ON z.f1 = x.q2, LATERAL (SELECT x.q1, y.q1 FROM onerow UNION ALL SELECT x.q2, y.q2 FROM onerow) v(vx, vy)
-== 755
+== 760
 explain (verbose, costs off)
 select * from
   int8_tbl a left join
   lateral (select *, a.q2 as x from int8_tbl b) ss on a.q2 = ss.q1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT *, a.q2 AS x FROM int8_tbl b) ss ON a.q2 = ss.q1
-== 756
+== 761
 select * from
   int8_tbl a left join
   lateral (select *, a.q2 as x from int8_tbl b) ss on a.q2 = ss.q1
 --
 SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT *, a.q2 AS x FROM int8_tbl b) ss ON a.q2 = ss.q1
-== 757
+== 762
 explain (verbose, costs off)
 select * from
   int8_tbl a left join
   lateral (select *, coalesce(a.q2, 42) as x from int8_tbl b) ss on a.q2 = ss.q1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT *, COALESCE(a.q2, 42) AS x FROM int8_tbl b) ss ON a.q2 = ss.q1
-== 758
+== 763
 select * from
   int8_tbl a left join
   lateral (select *, coalesce(a.q2, 42) as x from int8_tbl b) ss on a.q2 = ss.q1
 --
 SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT *, COALESCE(a.q2, 42) AS x FROM int8_tbl b) ss ON a.q2 = ss.q1
-== 759
+== 764
 -- lateral can result in join conditions appearing below their
 -- real semantic level
 explain (verbose, costs off)
@@ -5115,23 +5155,23 @@ select * from int4_tbl i left join
   lateral (select * from int2_tbl j where i.f1 = j.f1) k on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int4_tbl i LEFT JOIN LATERAL (SELECT * FROM int2_tbl j WHERE i.f1 = j.f1) k ON true
-== 760
+== 765
 select * from int4_tbl i left join
   lateral (select * from int2_tbl j where i.f1 = j.f1) k on true
 --
 SELECT * FROM int4_tbl i LEFT JOIN LATERAL (SELECT * FROM int2_tbl j WHERE i.f1 = j.f1) k ON true
-== 761
+== 766
 explain (verbose, costs off)
 select * from int4_tbl i left join
   lateral (select coalesce(i) from int2_tbl j where i.f1 = j.f1) k on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int4_tbl i LEFT JOIN LATERAL (SELECT COALESCE(i) FROM int2_tbl j WHERE i.f1 = j.f1) k ON true
-== 762
+== 767
 select * from int4_tbl i left join
   lateral (select coalesce(i) from int2_tbl j where i.f1 = j.f1) k on true
 --
 SELECT * FROM int4_tbl i LEFT JOIN LATERAL (SELECT COALESCE(i) FROM int2_tbl j WHERE i.f1 = j.f1) k ON true
-== 763
+== 768
 explain (verbose, costs off)
 select * from int4_tbl a,
   lateral (
@@ -5139,14 +5179,14 @@ select * from int4_tbl a,
   ) ss
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int4_tbl a, LATERAL (SELECT * FROM int4_tbl b LEFT JOIN int8_tbl c ON b.f1 = q1 AND a.f1 = q2) ss
-== 764
+== 769
 select * from int4_tbl a,
   lateral (
     select * from int4_tbl b left join int8_tbl c on (b.f1 = q1 and a.f1 = q2)
   ) ss
 --
 SELECT * FROM int4_tbl a, LATERAL (SELECT * FROM int4_tbl b LEFT JOIN int8_tbl c ON b.f1 = q1 AND a.f1 = q2) ss
-== 765
+== 770
 -- lateral reference in a PlaceHolderVar evaluated at join level
 explain (verbose, costs off)
 select * from
@@ -5156,7 +5196,7 @@ select * from
   on a.q2 = ss.bq1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT b.q1 AS bq1, c.q1 AS cq1, LEAST(a.q1, b.q1, c.q1) FROM int8_tbl b CROSS JOIN int8_tbl c) ss ON a.q2 = ss.bq1
-== 766
+== 771
 select * from
   int8_tbl a left join lateral
   (select b.q1 as bq1, c.q1 as cq1, least(a.q1,b.q1,c.q1) from
@@ -5164,7 +5204,7 @@ select * from
   on a.q2 = ss.bq1
 --
 SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT b.q1 AS bq1, c.q1 AS cq1, LEAST(a.q1, b.q1, c.q1) FROM int8_tbl b CROSS JOIN int8_tbl c) ss ON a.q2 = ss.bq1
-== 767
+== 772
 -- case requiring nested PlaceHolderVars
 explain (verbose, costs off)
 select * from
@@ -5177,7 +5217,7 @@ select * from
   lateral (select ss2.y offset 0) ss3
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl c LEFT JOIN (int8_tbl a LEFT JOIN (SELECT q1, COALESCE(q2, 42) AS x FROM int8_tbl b) ss1 ON a.q2 = ss1.q1 CROSS JOIN LATERAL (SELECT q1, COALESCE(ss1.x, q2) AS y FROM int8_tbl d) ss2) ON c.q2 = ss2.q1, LATERAL (SELECT ss2.y OFFSET 0) ss3
-== 768
+== 773
 -- another case requiring nested PlaceHolderVars
 explain (verbose, costs off)
 select * from
@@ -5186,14 +5226,14 @@ select * from
   left join lateral (select ss1.val as val_filtered where false) as ss2 on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (SELECT 0 AS val0) ss0 LEFT JOIN (SELECT 1 AS val) ss1 ON true LEFT JOIN LATERAL (SELECT ss1.val AS val_filtered WHERE false) ss2 ON true
-== 769
+== 774
 select * from
   (select 0 as val0) as ss0
   left join (select 1 as val) as ss1 on true
   left join lateral (select ss1.val as val_filtered where false) as ss2 on true
 --
 SELECT * FROM (SELECT 0 AS val0) ss0 LEFT JOIN (SELECT 1 AS val) ss1 ON true LEFT JOIN LATERAL (SELECT ss1.val AS val_filtered WHERE false) ss2 ON true
-== 770
+== 775
 -- case that breaks the old ph_may_need optimization
 explain (verbose, costs off)
 select c.*,a.*,ss1.q1,ss2.q1,ss3.* from
@@ -5208,7 +5248,7 @@ select c.*,a.*,ss1.q1,ss2.q1,ss3.* from
   lateral (select * from int4_tbl i where ss2.y > f1) ss3
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT c.*, a.*, ss1.q1, ss2.q1, ss3.* FROM int8_tbl c LEFT JOIN (int8_tbl a LEFT JOIN (SELECT q1, COALESCE(q2, f1) AS x FROM int8_tbl b, int4_tbl b2 WHERE q1 < f1) ss1 ON a.q2 = ss1.q1 CROSS JOIN LATERAL (SELECT q1, COALESCE(ss1.x, q2) AS y FROM int8_tbl d) ss2) ON c.q2 = ss2.q1, LATERAL (SELECT * FROM int4_tbl i WHERE ss2.y > f1) ss3
-== 771
+== 776
 -- check processing of postponed quals (bug #9041)
 explain (verbose, costs off)
 select * from
@@ -5218,7 +5258,7 @@ select * from
   ) zz on zz.z = y.y
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (SELECT 1 AS x OFFSET 0) x CROSS JOIN (SELECT 2 AS y OFFSET 0) y LEFT JOIN LATERAL (SELECT * FROM (SELECT 3 AS z OFFSET 0) z WHERE z.z = x.x) zz ON zz.z = y.y
-== 772
+== 777
 -- a new postponed-quals issue (bug #17768)
 explain (costs off)
 select * from int4_tbl t1,
@@ -5226,20 +5266,20 @@ select * from int4_tbl t1,
            inner join (int4_tbl t4 left join int4_tbl t5 on true) on true) ss
 --
 EXPLAIN (COSTS OFF) SELECT * FROM int4_tbl t1, LATERAL (SELECT * FROM int4_tbl t2 JOIN int4_tbl t3 ON t1.f1 = 1 JOIN (int4_tbl t4 LEFT JOIN int4_tbl t5 ON true) ON true) ss
-== 773
+== 778
 -- check dummy rels with lateral references (bug #15694)
 explain (verbose, costs off)
 select * from int8_tbl i8 left join lateral
   (select *, i8.q2 from int4_tbl where false) ss on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl i8 LEFT JOIN LATERAL (SELECT *, i8.q2 FROM int4_tbl WHERE false) ss ON true
-== 774
+== 779
 explain (verbose, costs off)
 select * from int8_tbl i8 left join lateral
   (select *, i8.q2 from int4_tbl i1, int4_tbl i2 where false) ss on true
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl i8 LEFT JOIN LATERAL (SELECT *, i8.q2 FROM int4_tbl i1, int4_tbl i2 WHERE false) ss ON true
-== 775
+== 780
 -- check handling of nested appendrels inside LATERAL
 select * from
   ((select 2 as v) union all (select 3 as v)) as q1
@@ -5251,12 +5291,12 @@ select * from
   ) as q2
 --
 SELECT * FROM (SELECT 2 AS v UNION ALL SELECT 3 AS v) q1 CROSS JOIN LATERAL (SELECT * FROM (SELECT 4 AS v UNION ALL SELECT 5 AS v) q3 UNION ALL SELECT q1.v) q2
-== 776
+== 781
 -- check the number of columns specified
 SELECT * FROM (int8_tbl i cross join int4_tbl j) ss(a,b,c,d)
 --
 SELECT * FROM (int8_tbl i CROSS JOIN int4_tbl j ) ss(a, b, c, d)
-== 777
+== 782
 -- check we don't try to do a unique-ified semijoin with LATERAL
 explain (verbose, costs off)
 select * from
@@ -5266,7 +5306,7 @@ select * from
                            where unique2 = v.x offset 0)) ss
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (VALUES (0, 9998), (1, 1000)) v(id, x), LATERAL (SELECT f1 FROM int4_tbl WHERE f1 = ANY (SELECT unique1 FROM tenk1 WHERE unique2 = v.x OFFSET 0)) ss
-== 778
+== 783
 select * from
   (values (0,9998), (1,1000)) v(id,x),
   lateral (select f1 from int4_tbl
@@ -5274,7 +5314,7 @@ select * from
                            where unique2 = v.x offset 0)) ss
 --
 SELECT * FROM (VALUES (0, 9998), (1, 1000)) v(id, x), LATERAL (SELECT f1 FROM int4_tbl WHERE f1 = ANY (SELECT unique1 FROM tenk1 WHERE unique2 = v.x OFFSET 0)) ss
-== 779
+== 784
 -- check proper extParam/allParam handling (this isn't exactly a LATERAL issue,
 -- but we can make the test case much more compact with LATERAL)
 explain (verbose, costs off)
@@ -5288,7 +5328,7 @@ lateral (select * from int8_tbl t1,
          where t1.q1 = ss.q2) ss0
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (VALUES (0), (1)) v(id), LATERAL (SELECT * FROM int8_tbl t1, LATERAL (SELECT * FROM (SELECT * FROM int8_tbl t2 WHERE (q1, random() > 0) = ANY (SELECT q2, random() > 0 FROM int8_tbl t3 WHERE q2 = (SELECT GREATEST(t1.q1, t2.q2)) AND (SELECT v.id = 0)) OFFSET 0) ss2) ss WHERE t1.q1 = ss.q2) ss0
-== 780
+== 785
 select * from (values (0), (1)) v(id),
 lateral (select * from int8_tbl t1,
          lateral (select * from
@@ -5299,82 +5339,82 @@ lateral (select * from int8_tbl t1,
          where t1.q1 = ss.q2) ss0
 --
 SELECT * FROM (VALUES (0), (1)) v(id), LATERAL (SELECT * FROM int8_tbl t1, LATERAL (SELECT * FROM (SELECT * FROM int8_tbl t2 WHERE (q1, random() > 0) = ANY (SELECT q2, random() > 0 FROM int8_tbl t3 WHERE q2 = (SELECT GREATEST(t1.q1, t2.q2)) AND (SELECT v.id = 0)) OFFSET 0) ss2) ss WHERE t1.q1 = ss.q2) ss0
-== 781
+== 786
 -- test some error cases where LATERAL should have been used but wasn't
 select f1,g from int4_tbl a, (select f1 as g) ss
 --
 SELECT f1, g FROM int4_tbl a, (SELECT f1 AS g) ss
-== 782
+== 787
 select f1,g from int4_tbl a, (select a.f1 as g) ss
 --
 SELECT f1, g FROM int4_tbl a, (SELECT a.f1 AS g) ss
-== 783
+== 788
 select f1,g from int4_tbl a cross join (select f1 as g) ss
 --
 SELECT f1, g FROM int4_tbl a CROSS JOIN (SELECT f1 AS g) ss
-== 784
+== 789
 select f1,g from int4_tbl a cross join (select a.f1 as g) ss
 --
 SELECT f1, g FROM int4_tbl a CROSS JOIN (SELECT a.f1 AS g) ss
-== 785
+== 790
 -- SQL:2008 says the left table is in scope but illegal to access here
 select f1,g from int4_tbl a right join lateral generate_series(0, a.f1) g on true
 --
 SELECT f1, g FROM int4_tbl a RIGHT JOIN LATERAL generate_series(0, a.f1) g ON true
-== 786
+== 791
 select f1,g from int4_tbl a full join lateral generate_series(0, a.f1) g on true
 --
 SELECT f1, g FROM int4_tbl a FULL JOIN LATERAL generate_series(0, a.f1) g ON true
-== 787
+== 792
 -- check we complain about ambiguous table references
 select * from
   int8_tbl x cross join (int4_tbl x cross join lateral (select x.f1) ss)
 --
 SELECT * FROM int8_tbl x CROSS JOIN (int4_tbl x CROSS JOIN LATERAL (SELECT x.f1) ss)
-== 788
+== 793
 -- LATERAL can be used to put an aggregate into the FROM clause of its query
 select 1 from tenk1 a, lateral (select max(a.unique1) from int4_tbl b) ss
 --
 SELECT 1 FROM tenk1 a, LATERAL (SELECT max(a.unique1) FROM int4_tbl b) ss
-== 789
+== 794
 -- check behavior of LATERAL in UPDATE/DELETE
 
 create temp table xx1 as select f1 as x1, -f1 as x2 from int4_tbl
 --
 CREATE TEMPORARY TABLE xx1 AS SELECT f1 AS x1, - f1 AS x2 FROM int4_tbl
-== 790
+== 795
 -- error, can't do this:
 update xx1 set x2 = f1 from (select * from int4_tbl where f1 = x1) ss
 --
 UPDATE xx1 SET x2 = f1 FROM (SELECT * FROM int4_tbl WHERE f1 = x1) ss
-== 791
+== 796
 update xx1 set x2 = f1 from (select * from int4_tbl where f1 = xx1.x1) ss
 --
 UPDATE xx1 SET x2 = f1 FROM (SELECT * FROM int4_tbl WHERE f1 = xx1.x1) ss
-== 792
+== 797
 -- can't do it even with LATERAL:
 update xx1 set x2 = f1 from lateral (select * from int4_tbl where f1 = x1) ss
 --
 UPDATE xx1 SET x2 = f1 FROM LATERAL (SELECT * FROM int4_tbl WHERE f1 = x1) ss
-== 793
+== 798
 -- we might in future allow something like this, but for now it's an error:
 update xx1 set x2 = f1 from xx1, lateral (select * from int4_tbl where f1 = x1) ss
 --
 UPDATE xx1 SET x2 = f1 FROM xx1, LATERAL (SELECT * FROM int4_tbl WHERE f1 = x1) ss
-== 794
+== 799
 -- also errors:
 delete from xx1 using (select * from int4_tbl where f1 = x1) ss
 --
 DELETE FROM xx1 USING (SELECT * FROM int4_tbl WHERE f1 = x1) ss
-== 795
+== 800
 delete from xx1 using (select * from int4_tbl where f1 = xx1.x1) ss
 --
 DELETE FROM xx1 USING (SELECT * FROM int4_tbl WHERE f1 = xx1.x1) ss
-== 796
+== 801
 delete from xx1 using lateral (select * from int4_tbl where f1 = x1) ss
 --
 DELETE FROM xx1 USING LATERAL (SELECT * FROM int4_tbl WHERE f1 = x1) ss
-== 797
+== 802
 |--
 -- test LATERAL reference propagation down a multi-level inheritance hierarchy
 -- produced for a multi-level partitioned table hierarchy.
@@ -5382,31 +5422,31 @@ DELETE FROM xx1 USING LATERAL (SELECT * FROM int4_tbl WHERE f1 = x1) ss
 create table join_pt1 (a int, b int, c varchar) partition by range(a)
 --
 CREATE TABLE join_pt1 (a int, b int, c varchar) PARTITION BY RANGE (a)
-== 798
+== 803
 create table join_pt1p1 partition of join_pt1 for values from (0) to (100) partition by range(b)
 --
 CREATE TABLE join_pt1p1 PARTITION OF join_pt1 FOR VALUES FROM (0) TO (100) PARTITION BY RANGE (b)
-== 799
+== 804
 create table join_pt1p2 partition of join_pt1 for values from (100) to (200)
 --
 CREATE TABLE join_pt1p2 PARTITION OF join_pt1 FOR VALUES FROM (100) TO (200)
-== 800
+== 805
 create table join_pt1p1p1 partition of join_pt1p1 for values from (0) to (100)
 --
 CREATE TABLE join_pt1p1p1 PARTITION OF join_pt1p1 FOR VALUES FROM (0) TO (100)
-== 801
+== 806
 insert into join_pt1 values (1, 1, 'x'), (101, 101, 'y')
 --
 INSERT INTO join_pt1 VALUES (1, 1, 'x'), (101, 101, 'y')
-== 802
+== 807
 create table join_ut1 (a int, b int, c varchar)
 --
 CREATE TABLE join_ut1 (a int, b int, c varchar)
-== 803
+== 808
 insert into join_ut1 values (101, 101, 'y'), (2, 2, 'z')
 --
 INSERT INTO join_ut1 VALUES (101, 101, 'y'), (2, 2, 'z')
-== 804
+== 809
 explain (verbose, costs off)
 select t1.b, ss.phv from join_ut1 t1 left join lateral
               (select t2.a as t2a, t3.a t3a, least(t1.a, t2.a, t3.a) phv
@@ -5414,22 +5454,22 @@ select t1.b, ss.phv from join_ut1 t1 left join lateral
               on t1.a = ss.t2a order by t1.a
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.b, ss.phv FROM join_ut1 t1 LEFT JOIN LATERAL (SELECT t2.a AS t2a, t3.a AS t3a, LEAST(t1.a, t2.a, t3.a) AS phv FROM join_pt1 t2 JOIN join_ut1 t3 ON t2.a = t3.b) ss ON t1.a = ss.t2a ORDER BY t1.a
-== 805
+== 810
 select t1.b, ss.phv from join_ut1 t1 left join lateral
               (select t2.a as t2a, t3.a t3a, least(t1.a, t2.a, t3.a) phv
 					  from join_pt1 t2 join join_ut1 t3 on t2.a = t3.b) ss
               on t1.a = ss.t2a order by t1.a
 --
 SELECT t1.b, ss.phv FROM join_ut1 t1 LEFT JOIN LATERAL (SELECT t2.a AS t2a, t3.a AS t3a, LEAST(t1.a, t2.a, t3.a) AS phv FROM join_pt1 t2 JOIN join_ut1 t3 ON t2.a = t3.b) ss ON t1.a = ss.t2a ORDER BY t1.a
-== 806
+== 811
 drop table join_pt1
 --
 DROP TABLE join_pt1
-== 807
+== 812
 drop table join_ut1
 --
 DROP TABLE join_ut1
-== 808
+== 813
 |--
 -- test estimation behavior with multi-column foreign key and constant qual
 |--
@@ -5437,23 +5477,23 @@ DROP TABLE join_ut1
 begin
 --
 BEGIN
-== 809
+== 814
 create table fkest (x integer, x10 integer, x10b integer, x100 integer)
 --
 CREATE TABLE fkest (x int, x10 int, x10b int, x100 int)
-== 810
+== 815
 insert into fkest select x, x/10, x/10, x/100 from generate_series(1,1000) x
 --
 INSERT INTO fkest SELECT x, x / 10, x / 10, x / 100 FROM generate_series(1, 1000) x
-== 811
+== 816
 create unique index on fkest(x, x10, x100)
 --
 CREATE UNIQUE INDEX ON fkest USING btree (x, x10, x100)
-== 812
+== 817
 analyze fkest
 --
 ANALYZE fkest
-== 813
+== 818
 explain (costs off)
 select * from fkest f1
   join fkest f2 on (f1.x = f2.x and f1.x10 = f2.x10b and f1.x100 = f2.x100)
@@ -5461,12 +5501,12 @@ select * from fkest f1
   where f1.x100 = 2
 --
 EXPLAIN (COSTS OFF) SELECT * FROM fkest f1 JOIN fkest f2 ON f1.x = f2.x AND f1.x10 = f2.x10b AND f1.x100 = f2.x100 JOIN fkest f3 ON f1.x = f3.x WHERE f1.x100 = 2
-== 814
+== 819
 alter table fkest add constraint fk
   foreign key (x, x10b, x100) references fkest (x, x10, x100)
 --
 ALTER TABLE fkest ADD CONSTRAINT fk FOREIGN KEY (x, x10b, x100) REFERENCES fkest (x, x10, x100)
-== 815
+== 820
 explain (costs off)
 select * from fkest f1
   join fkest f2 on (f1.x = f2.x and f1.x10 = f2.x10b and f1.x100 = f2.x100)
@@ -5474,11 +5514,11 @@ select * from fkest f1
   where f1.x100 = 2
 --
 EXPLAIN (COSTS OFF) SELECT * FROM fkest f1 JOIN fkest f2 ON f1.x = f2.x AND f1.x10 = f2.x10b AND f1.x100 = f2.x100 JOIN fkest f3 ON f1.x = f3.x WHERE f1.x100 = 2
-== 816
+== 821
 rollback
 --
 ROLLBACK
-== 817
+== 822
 |--
 -- test that foreign key join estimation performs sanely for outer joins
 |--
@@ -5486,36 +5526,36 @@ ROLLBACK
 begin
 --
 BEGIN
-== 818
+== 823
 create table fkest (a int, b int, c int unique, primary key(a,b))
 --
 CREATE TABLE fkest (a int, b int, c int UNIQUE, PRIMARY KEY (a, b))
-== 819
+== 824
 create table fkest1 (a int, b int, primary key(a,b))
 --
 CREATE TABLE fkest1 (a int, b int, PRIMARY KEY (a, b))
-== 820
+== 825
 insert into fkest select x/10, x%10, x from generate_series(1,1000) x
 --
 INSERT INTO fkest SELECT x / 10, x % 10, x FROM generate_series(1, 1000) x
-== 821
+== 826
 insert into fkest1 select x/10, x%10 from generate_series(1,1000) x
 --
 INSERT INTO fkest1 SELECT x / 10, x % 10 FROM generate_series(1, 1000) x
-== 822
+== 827
 alter table fkest1
   add constraint fkest1_a_b_fkey foreign key (a,b) references fkest
 --
 ALTER TABLE fkest1 ADD CONSTRAINT fkest1_a_b_fkey FOREIGN KEY (a, b) REFERENCES fkest
-== 823
+== 828
 analyze fkest
 --
 ANALYZE fkest
-== 824
+== 829
 analyze fkest1
 --
 ANALYZE fkest1
-== 825
+== 830
 explain (costs off)
 select *
 from fkest f
@@ -5525,11 +5565,11 @@ from fkest f
 where f.c = 1
 --
 EXPLAIN (COSTS OFF) SELECT * FROM fkest f LEFT JOIN fkest1 f1 ON f.a = f1.a AND f.b = f1.b LEFT JOIN fkest1 f2 ON f.a = f2.a AND f.b = f2.b LEFT JOIN fkest1 f3 ON f.a = f3.a AND f.b = f3.b WHERE f.c = 1
-== 826
+== 831
 rollback
 --
 ROLLBACK
-== 827
+== 832
 |--
 -- test planner's ability to mark joins as unique
 |--
@@ -5537,151 +5577,151 @@ ROLLBACK
 create table j1 (id int primary key)
 --
 CREATE TABLE j1 (id int PRIMARY KEY)
-== 828
+== 833
 create table j2 (id int primary key)
 --
 CREATE TABLE j2 (id int PRIMARY KEY)
-== 829
+== 834
 create table j3 (id int)
 --
 CREATE TABLE j3 (id int)
-== 830
+== 835
 insert into j1 values(1),(2),(3)
 --
 INSERT INTO j1 VALUES (1), (2), (3)
-== 831
+== 836
 insert into j2 values(1),(2),(3)
 --
 INSERT INTO j2 VALUES (1), (2), (3)
-== 832
+== 837
 insert into j3 values(1),(1)
 --
 INSERT INTO j3 VALUES (1), (1)
-== 833
+== 838
 analyze j1
 --
 ANALYZE j1
-== 834
+== 839
 analyze j2
 --
 ANALYZE j2
-== 835
+== 840
 analyze j3
 --
 ANALYZE j3
-== 836
+== 841
 -- ensure join is properly marked as unique
 explain (verbose, costs off)
 select * from j1 inner join j2 on j1.id = j2.id
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id = j2.id
-== 837
+== 842
 -- ensure join is not unique when not an equi-join
 explain (verbose, costs off)
 select * from j1 inner join j2 on j1.id > j2.id
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id > j2.id
-== 838
+== 843
 -- ensure non-unique rel is not chosen as inner
 explain (verbose, costs off)
 select * from j1 inner join j3 on j1.id = j3.id
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j3 ON j1.id = j3.id
-== 839
+== 844
 -- ensure left join is marked as unique
 explain (verbose, costs off)
 select * from j1 left join j2 on j1.id = j2.id
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 LEFT JOIN j2 ON j1.id = j2.id
-== 840
+== 845
 -- ensure right join is marked as unique
 explain (verbose, costs off)
 select * from j1 right join j2 on j1.id = j2.id
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 RIGHT JOIN j2 ON j1.id = j2.id
-== 841
+== 846
 -- ensure full join is marked as unique
 explain (verbose, costs off)
 select * from j1 full join j2 on j1.id = j2.id
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 FULL JOIN j2 ON j1.id = j2.id
-== 842
+== 847
 -- a clauseless (cross) join can't be unique
 explain (verbose, costs off)
 select * from j1 cross join j2
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 CROSS JOIN j2
-== 843
+== 848
 -- ensure a natural join is marked as unique
 explain (verbose, costs off)
 select * from j1 natural join j2
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 NATURAL JOIN j2
-== 844
+== 849
 -- ensure a distinct clause allows the inner to become unique
 explain (verbose, costs off)
 select * from j1
 inner join (select distinct id from j3) j3 on j1.id = j3.id
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN (SELECT DISTINCT id FROM j3) j3 ON j1.id = j3.id
-== 845
+== 850
 -- ensure group by clause allows the inner to become unique
 explain (verbose, costs off)
 select * from j1
 inner join (select id from j3 group by id) j3 on j1.id = j3.id
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN (SELECT id FROM j3 GROUP BY id) j3 ON j1.id = j3.id
-== 846
+== 851
 drop table j1
 --
 DROP TABLE j1
-== 847
+== 852
 drop table j2
 --
 DROP TABLE j2
-== 848
+== 853
 drop table j3
 --
 DROP TABLE j3
-== 849
+== 854
 -- test more complex permutations of unique joins
 
 create table j1 (id1 int, id2 int, primary key(id1,id2))
 --
 CREATE TABLE j1 (id1 int, id2 int, PRIMARY KEY (id1, id2))
-== 850
+== 855
 create table j2 (id1 int, id2 int, primary key(id1,id2))
 --
 CREATE TABLE j2 (id1 int, id2 int, PRIMARY KEY (id1, id2))
-== 851
+== 856
 create table j3 (id1 int, id2 int, primary key(id1,id2))
 --
 CREATE TABLE j3 (id1 int, id2 int, PRIMARY KEY (id1, id2))
-== 852
+== 857
 insert into j1 values(1,1),(1,2)
 --
 INSERT INTO j1 VALUES (1, 1), (1, 2)
-== 853
+== 858
 insert into j2 values(1,1)
 --
 INSERT INTO j2 VALUES (1, 1)
-== 854
+== 859
 insert into j3 values(1,1)
 --
 INSERT INTO j3 VALUES (1, 1)
-== 855
+== 860
 analyze j1
 --
 ANALYZE j1
-== 856
+== 861
 analyze j2
 --
 ANALYZE j2
-== 857
+== 862
 analyze j3
 --
 ANALYZE j3
-== 858
+== 863
 -- ensure there's no unique join when not all columns which are part of the
 -- unique index are seen in the join clause
 explain (verbose, costs off)
@@ -5689,14 +5729,14 @@ select * from j1
 inner join j2 on j1.id1 = j2.id1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1
-== 859
+== 864
 -- ensure proper unique detection with multiple join quals
 explain (verbose, costs off)
 select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2
-== 860
+== 865
 -- ensure we don't detect the join to be unique when quals are not part of the
 -- join condition
 explain (verbose, costs off)
@@ -5704,124 +5744,124 @@ select * from j1
 inner join j2 on j1.id1 = j2.id1 where j1.id2 = 1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 WHERE j1.id2 = 1
-== 861
+== 866
 -- as above, but for left joins.
 explain (verbose, costs off)
 select * from j1
 left join j2 on j1.id1 = j2.id1 where j1.id2 = 1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 LEFT JOIN j2 ON j1.id1 = j2.id1 WHERE j1.id2 = 1
-== 862
+== 867
 create unique index j1_id2_idx on j1(id2) where id2 is not null
 --
 CREATE UNIQUE INDEX j1_id2_idx ON j1 USING btree (id2) WHERE id2 IS NOT NULL
-== 863
+== 868
 -- ensure we don't use a partial unique index as unique proofs
 explain (verbose, costs off)
 select * from j1
 inner join j2 on j1.id2 = j2.id2
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id2 = j2.id2
-== 864
+== 869
 drop index j1_id2_idx
 --
 DROP INDEX j1_id2_idx
-== 865
+== 870
 -- validate logic in merge joins which skips mark and restore.
 -- it should only do this if all quals which were used to detect the unique
 -- are present as join quals, and not plain quals.
 set enable_nestloop to 0
 --
 SET enable_nestloop TO 0
-== 866
+== 871
 set enable_hashjoin to 0
 --
 SET enable_hashjoin TO 0
-== 867
+== 872
 set enable_sort to 0
 --
 SET enable_sort TO 0
-== 868
+== 873
 -- create indexes that will be preferred over the PKs to perform the join
 create index j1_id1_idx on j1 (id1) where id1 % 1000 = 1
 --
-CREATE INDEX j1_id1_idx ON j1 USING btree (id1) WHERE (id1 % 1000) = 1
-== 869
+CREATE INDEX j1_id1_idx ON j1 USING btree (id1) WHERE id1 % 1000 = 1
+== 874
 create index j2_id1_idx on j2 (id1) where id1 % 1000 = 1
 --
-CREATE INDEX j2_id1_idx ON j2 USING btree (id1) WHERE (id1 % 1000) = 1
-== 870
+CREATE INDEX j2_id1_idx ON j2 USING btree (id1) WHERE id1 % 1000 = 1
+== 875
 -- need an additional row in j2, if we want j2_id1_idx to be preferred
 insert into j2 values(1,2)
 --
 INSERT INTO j2 VALUES (1, 2)
-== 871
+== 876
 analyze j2
 --
 ANALYZE j2
-== 872
+== 877
 explain (costs off) select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1
 --
-EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE (j1.id1 % 1000) = 1 AND (j2.id1 % 1000) = 1
-== 873
+EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE j1.id1 % 1000 = 1 AND j2.id1 % 1000 = 1
+== 878
 select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1
 --
-SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE (j1.id1 % 1000) = 1 AND (j2.id1 % 1000) = 1
-== 874
+SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE j1.id1 % 1000 = 1 AND j2.id1 % 1000 = 1
+== 879
 -- Exercise array keys mark/restore B-Tree code
 explain (costs off) select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1 and j2.id1 = any (array[1])
 --
-EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE (j1.id1 % 1000) = 1 AND (j2.id1 % 1000) = 1 AND j2.id1 = ANY(ARRAY[1])
-== 875
+EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE j1.id1 % 1000 = 1 AND j2.id1 % 1000 = 1 AND j2.id1 = ANY(ARRAY[1])
+== 880
 select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1 and j2.id1 = any (array[1])
 --
-SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE (j1.id1 % 1000) = 1 AND (j2.id1 % 1000) = 1 AND j2.id1 = ANY(ARRAY[1])
-== 876
+SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE j1.id1 % 1000 = 1 AND j2.id1 % 1000 = 1 AND j2.id1 = ANY(ARRAY[1])
+== 881
 -- Exercise array keys "find extreme element" B-Tree code
 explain (costs off) select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1 and j2.id1 >= any (array[1,5])
 --
-EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE (j1.id1 % 1000) = 1 AND (j2.id1 % 1000) = 1 AND j2.id1 >= ANY(ARRAY[1, 5])
-== 877
+EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE j1.id1 % 1000 = 1 AND j2.id1 % 1000 = 1 AND j2.id1 >= ANY(ARRAY[1, 5])
+== 882
 select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1 and j2.id1 >= any (array[1,5])
 --
-SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE (j1.id1 % 1000) = 1 AND (j2.id1 % 1000) = 1 AND j2.id1 >= ANY(ARRAY[1, 5])
-== 878
+SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE j1.id1 % 1000 = 1 AND j2.id1 % 1000 = 1 AND j2.id1 >= ANY(ARRAY[1, 5])
+== 883
 reset enable_nestloop
 --
 RESET enable_nestloop
-== 879
+== 884
 reset enable_hashjoin
 --
 RESET enable_hashjoin
-== 880
+== 885
 reset enable_sort
 --
 RESET enable_sort
-== 881
+== 886
 drop table j1
 --
 DROP TABLE j1
-== 882
+== 887
 drop table j2
 --
 DROP TABLE j2
-== 883
+== 888
 drop table j3
 --
 DROP TABLE j3
-== 884
+== 889
 -- check that semijoin inner is not seen as unique for a portion of the outerrel
 explain (verbose, costs off)
 select t1.unique1, t2.hundred
@@ -5831,20 +5871,20 @@ where exists (select 1 from tenk1 t3
       and t1.unique1 < 1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.unique1, t2.hundred FROM onek t1, tenk1 t2 WHERE EXISTS (SELECT 1 FROM tenk1 t3 WHERE t3.thousand = t1.unique1 AND t3.tenthous = t2.hundred) AND t1.unique1 < 1
-== 885
+== 890
 -- ... unless it actually is unique
 create table j3 as select unique1, tenthous from onek
 --
 CREATE TABLE j3 AS SELECT unique1, tenthous FROM onek
-== 886
+== 891
 vacuum analyze j3
 --
 VACUUM (ANALYZE) j3
-== 887
+== 892
 create unique index on j3(unique1, tenthous)
 --
 CREATE UNIQUE INDEX ON j3 USING btree (unique1, tenthous)
-== 888
+== 893
 explain (verbose, costs off)
 select t1.unique1, t2.hundred
 from onek t1, tenk1 t2
@@ -5853,11 +5893,11 @@ where exists (select 1 from j3
       and t1.unique1 < 1
 --
 EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.unique1, t2.hundred FROM onek t1, tenk1 t2 WHERE EXISTS (SELECT 1 FROM j3 WHERE j3.unique1 = t1.unique1 AND j3.tenthous = t2.hundred) AND t1.unique1 < 1
-== 889
+== 894
 drop table j3
 --
 DROP TABLE j3
-== 890
+== 895
 -- Exercise the "skip fetch" Bitmap Heap Scan optimization when candidate
 -- tuples are discarded. This may occur when:
 --   1. A join doesn't require all inner tuples to be scanned for each outer
@@ -5871,112 +5911,112 @@ DROP TABLE j3
 CREATE TEMP TABLE skip_fetch (a INT, b INT) WITH (fillfactor=10)
 --
 CREATE TEMPORARY TABLE skip_fetch (a int, b int) WITH (fillfactor=10)
-== 891
+== 896
 INSERT INTO skip_fetch SELECT i % 3, i FROM generate_series(0,30) i
 --
 INSERT INTO skip_fetch SELECT i % 3, i FROM generate_series(0, 30) i
-== 892
+== 897
 CREATE INDEX ON skip_fetch(a)
 --
 CREATE INDEX ON skip_fetch USING btree (a)
-== 893
+== 898
 VACUUM (ANALYZE) skip_fetch
 --
 VACUUM (ANALYZE) skip_fetch
-== 894
+== 899
 SET enable_indexonlyscan = off
 --
 SET enable_indexonlyscan TO OFF
-== 895
-SET enable_seqscan = off
---
-SET enable_seqscan TO OFF
-== 896
-EXPLAIN (COSTS OFF)
-SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a IS NULL
---
-EXPLAIN (COSTS OFF) SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a IS NULL
-== 897
-SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a IS NULL
---
-SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a IS NULL
-== 898
-RESET enable_indexonlyscan
---
-RESET enable_indexonlyscan
-== 899
-RESET enable_seqscan
---
-RESET enable_seqscan
 == 900
--- Test BitmapHeapScan with a rescan releases resources correctly
 SET enable_seqscan = off
 --
 SET enable_seqscan TO OFF
 == 901
+EXPLAIN (COSTS OFF)
+SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a IS NULL
+--
+EXPLAIN (COSTS OFF) SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a IS NULL
+== 902
+SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a IS NULL
+--
+SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a IS NULL
+== 903
+RESET enable_indexonlyscan
+--
+RESET enable_indexonlyscan
+== 904
+RESET enable_seqscan
+--
+RESET enable_seqscan
+== 905
+-- Test BitmapHeapScan with a rescan releases resources correctly
+SET enable_seqscan = off
+--
+SET enable_seqscan TO OFF
+== 906
 SET enable_indexscan = off
 --
 SET enable_indexscan TO OFF
-== 902
+== 907
 CREATE TEMP TABLE rescan_bhs (a INT)
 --
 CREATE TEMPORARY TABLE rescan_bhs (a int)
-== 903
+== 908
 INSERT INTO rescan_bhs VALUES (1), (2)
 --
 INSERT INTO rescan_bhs VALUES (1), (2)
-== 904
+== 909
 CREATE INDEX ON rescan_bhs (a)
 --
 CREATE INDEX ON rescan_bhs USING btree (a)
-== 905
+== 910
 EXPLAIN (COSTS OFF)
 SELECT * FROM rescan_bhs t1 LEFT JOIN rescan_bhs t2 ON t1.a IN
   (SELECT a FROM rescan_bhs t3 WHERE t2.a > 1)
 --
 EXPLAIN (COSTS OFF) SELECT * FROM rescan_bhs t1 LEFT JOIN rescan_bhs t2 ON t1.a IN (SELECT a FROM rescan_bhs t3 WHERE t2.a > 1)
-== 906
+== 911
 SELECT * FROM rescan_bhs t1 LEFT JOIN rescan_bhs t2 ON t1.a IN
   (SELECT a FROM rescan_bhs t3 WHERE t2.a > 1)
 --
 SELECT * FROM rescan_bhs t1 LEFT JOIN rescan_bhs t2 ON t1.a IN (SELECT a FROM rescan_bhs t3 WHERE t2.a > 1)
-== 907
+== 912
 RESET enable_seqscan
 --
 RESET enable_seqscan
-== 908
+== 913
 RESET enable_indexscan
 --
 RESET enable_indexscan
-== 909
+== 914
 -- Test that we do not account for nullingrels when looking up statistics
 CREATE TABLE group_tbl (a INT, b INT)
 --
 CREATE TABLE group_tbl (a int, b int)
-== 910
+== 915
 INSERT INTO group_tbl SELECT 1, 1
 --
 INSERT INTO group_tbl SELECT 1, 1
-== 911
+== 916
 CREATE STATISTICS group_tbl_stat (ndistinct) ON a, b FROM group_tbl
 --
 CREATE STATISTICS group_tbl_stat (ndistinct) ON a, b FROM group_tbl
-== 912
+== 917
 ANALYZE group_tbl
 --
 ANALYZE group_tbl
-== 913
+== 918
 EXPLAIN (COSTS OFF)
 SELECT 1 FROM group_tbl t1
     LEFT JOIN (SELECT a c1, COALESCE(a) c2 FROM group_tbl t2) s ON TRUE
 GROUP BY s.c1, s.c2
 --
 EXPLAIN (COSTS OFF) SELECT 1 FROM group_tbl t1 LEFT JOIN (SELECT a AS c1, COALESCE(a) AS c2 FROM group_tbl t2) s ON true GROUP BY s.c1, s.c2
-== 914
+== 919
 DROP TABLE group_tbl
 --
 DROP TABLE group_tbl
-== 915
+== 920
 -- Test that we ignore PlaceHolderVars when looking up statistics
 EXPLAIN (COSTS OFF)
 SELECT t1.unique1 FROM tenk1 t1 LEFT JOIN
@@ -5984,13 +6024,13 @@ SELECT t1.unique1 FROM tenk1 t1 LEFT JOIN
 WHERE ss.unique1 = ss.phv AND t1.unique1 < 100
 --
 EXPLAIN (COSTS OFF) SELECT t1.unique1 FROM tenk1 t1 LEFT JOIN (SELECT *, 42 AS phv FROM tenk1 t2) ss ON t1.unique2 = ss.unique2 WHERE ss.unique1 = ss.phv AND t1.unique1 < 100
-== 916
+== 921
 SELECT t1.unique1 FROM tenk1 t1 LEFT JOIN
   (SELECT *, 42 AS phv FROM tenk1 t2) ss ON t1.unique2 = ss.unique2
 WHERE ss.unique1 = ss.phv AND t1.unique1 < 100
 --
 SELECT t1.unique1 FROM tenk1 t1 LEFT JOIN (SELECT *, 42 AS phv FROM tenk1 t2) ss ON t1.unique2 = ss.unique2 WHERE ss.unique1 = ss.phv AND t1.unique1 < 100
-== 917
+== 922
 |--
 -- Test for a nested loop join involving index scan, transforming OR-clauses
 -- to SAOP.
@@ -6001,18 +6041,18 @@ SELECT COUNT(*) FROM tenk1 t1, tenk1 t2
 WHERE t2.thousand = t1.tenthous OR t2.thousand = t1.unique1 OR t2.thousand = t1.unique2
 --
 EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 t1, tenk1 t2 WHERE t2.thousand = t1.tenthous OR t2.thousand = t1.unique1 OR t2.thousand = t1.unique2
-== 918
+== 923
 SELECT COUNT(*) FROM tenk1 t1, tenk1 t2
 WHERE t2.thousand = t1.tenthous OR t2.thousand = t1.unique1 OR t2.thousand = t1.unique2
 --
 SELECT count(*) FROM tenk1 t1, tenk1 t2 WHERE t2.thousand = t1.tenthous OR t2.thousand = t1.unique1 OR t2.thousand = t1.unique2
-== 919
+== 924
 EXPLAIN (COSTS OFF)
 SELECT COUNT(*) FROM onek t1 LEFT JOIN tenk1 t2
     ON (t2.thousand = t1.tenthous OR t2.thousand = t1.thousand)
 --
 EXPLAIN (COSTS OFF) SELECT count(*) FROM onek t1 LEFT JOIN tenk1 t2 ON t2.thousand = t1.tenthous OR t2.thousand = t1.thousand
-== 920
+== 925
 SELECT COUNT(*) FROM onek t1 LEFT JOIN tenk1 t2
     ON (t2.thousand = t1.tenthous OR t2.thousand = t1.thousand)
 --
