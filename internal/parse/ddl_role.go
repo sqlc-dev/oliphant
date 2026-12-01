@@ -125,7 +125,7 @@ func (p *parser) parseRoleElem(create bool) *ast.Node {
 		vtok := p.peek()
 		switch vtok.Kind {
 		case ast.Token_SCONST:
-			return makeDefElem("password", nStr(p.sconst()), tok.Start)
+			return withArgLocation(makeDefElem("password", nStr(p.sconst()), tok.Start), vtok.Start)
 		case ast.Token_PARAM:
 			p.next()
 			return makeDefElem("password", makeParamRef(vtok.Ival, vtok.Start), tok.Start)
@@ -140,7 +140,7 @@ func (p *parser) parseRoleElem(create bool) *ast.Node {
 		vtok := p.peek()
 		switch vtok.Kind {
 		case ast.Token_SCONST:
-			return makeDefElem("password", nStr(p.sconst()), tok.Start)
+			return withArgLocation(makeDefElem("password", nStr(p.sconst()), tok.Start), vtok.Start)
 		case ast.Token_PARAM:
 			p.next()
 			return makeDefElem("password", makeParamRef(vtok.Ival, vtok.Start), tok.Start)
@@ -160,7 +160,8 @@ func (p *parser) parseRoleElem(create bool) *ast.Node {
 	case ast.Token_VALID:
 		p.next()
 		p.expect(ast.Token_UNTIL)
-		return makeDefElem("validUntil", nStr(p.sconst()), tok.Start)
+		vtok := p.peek()
+		return withArgLocation(makeDefElem("validUntil", nStr(p.sconst()), tok.Start), vtok.Start)
 	case ast.Token_USER:
 		p.next()
 		return makeDefElem("rolemembers", nList(p.parseRoleList()), tok.Start)

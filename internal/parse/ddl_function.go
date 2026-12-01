@@ -186,15 +186,18 @@ func (p *parser) parseCreateFuncOptList() []*ast.Node {
 		switch tok.Kind {
 		case ast.Token_AS:
 			p.next()
+			atok := p.peek()
 			args := []*ast.Node{nStr(p.sconst())}
 			if p.have(ast.Token(',')) {
 				args = append(args, nStr(p.sconst()))
 			}
-			list = append(list, makeDefElem("as", nList(args), tok.Start))
+			list = append(list, withArgLocation(makeDefElem("as", nList(args), tok.Start), atok.Start))
 			continue
 		case ast.Token_LANGUAGE:
+			// gram.y (libpg_query patch 15): LANGUAGE NonReservedWord |
+			// LANGUAGE Sconst, the latter recording arg_location.
 			p.next()
-			list = append(list, makeDefElem("language", nStr(p.nonReservedWordOrSconst()), tok.Start))
+			list = append(list, p.languageDefElem(tok.Start))
 			continue
 		case ast.Token_TRANSFORM:
 			p.next()

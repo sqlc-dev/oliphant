@@ -1,4 +1,4 @@
-// Ported from postgres_deparse.c (libpg_query 18.0.0).
+// Ported from postgres_deparse.c (libpg_query 18.1.0).
 // ALTER statement long tail, publications/subscriptions, triggers, JSON aggregates.
 package deparse
 
@@ -661,7 +661,7 @@ func deparseDropSubscriptionStmt(st *state, drop_subscription_stmt *ast.DropSubs
 
 func deparseCallStmt(st *state, call_stmt *ast.CallStmt) {
 	st.appendString("CALL ")
-	deparseFuncCall(st, call_stmt.Funccall, contextNone)
+	deparseFuncCall(st, call_stmt.Funccall)
 }
 
 func deparseAlterOwnerStmt(st *state, alter_owner_stmt *ast.AlterOwnerStmt) {
@@ -993,7 +993,7 @@ func deparseXmlExpr(st *state, xml_expr *ast.XmlExpr, ctx nodeContext) {
 	case ast.XmlExprOp_IS_XMLSERIALIZE: /* XMLSERIALIZE(is_document, xmlval) */
 		// These are represented as XmlSerialize in raw parse trees
 	case ast.XmlExprOp_IS_DOCUMENT: /* xmlval IS DOCUMENT */
-		deparseExpr(st, xml_expr.Args[0], ctx)
+		deparseExprOperand(st, xml_expr.Args[0], precIs, operandLeft, ctx)
 		st.appendString(" IS DOCUMENT")
 	}
 }
@@ -1010,13 +1010,13 @@ func deparseRangeTableFuncCol(st *state, range_table_func_col *ast.RangeTableFun
 
 		if range_table_func_col.Colexpr != nil {
 			st.appendString("PATH ")
-			deparseExpr(st, range_table_func_col.Colexpr, contextNone /* b_expr */)
+			deparseBExpr(st, range_table_func_col.Colexpr)
 			st.appendChar(' ')
 		}
 
 		if range_table_func_col.Coldefexpr != nil {
 			st.appendString("DEFAULT ")
-			deparseExpr(st, range_table_func_col.Coldefexpr, contextNone /* b_expr */)
+			deparseBExpr(st, range_table_func_col.Coldefexpr)
 			st.appendChar(' ')
 		}
 
@@ -1045,7 +1045,7 @@ func deparseRangeTableFunc(st *state, range_table_func *ast.RangeTableFunc) {
 	st.appendChar(')')
 
 	st.appendString(" PASSING ")
-	deparseExpr(st, range_table_func.Docexpr, contextNone /* c_expr */)
+	deparseCExpr(st, range_table_func.Docexpr)
 
 	st.appendString(" COLUMNS ")
 	for i, item := range range_table_func.Columns {
@@ -1104,7 +1104,7 @@ func deparseJsonFormat(st *state, json_format *ast.JsonFormat) {
 }
 
 func deparseJsonIsPredicate(st *state, j *ast.JsonIsPredicate) {
-	deparseExpr(st, j.Expr, contextAExpr)
+	deparseExprOperand(st, j.Expr, precIs, operandLeft, contextAExpr)
 	st.appendChar(' ')
 
 	deparseJsonFormat(st, j.Format)

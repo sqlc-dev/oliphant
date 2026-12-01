@@ -38,7 +38,7 @@ WHERE p1.prolang = 0 OR p1.prorettype = 0 OR
        provolatile NOT IN ('i', 's', 'v') OR
        proparallel NOT IN ('s', 'r', 'u')
 --
-SELECT p1.oid, p1.proname FROM pg_proc p1 WHERE p1.prolang = 0 OR p1.prorettype = 0 OR p1.pronargs < 0 OR p1.pronargdefaults < 0 OR p1.pronargdefaults > p1.pronargs OR array_lower(p1.proargtypes, 1) <> 0 OR array_upper(p1.proargtypes, 1) <> (p1.pronargs - 1) OR 0::oid = ANY(p1.proargtypes) OR procost <= 0 OR CASE WHEN proretset THEN prorows <= 0 ELSE prorows <> 0 END OR prokind NOT IN ('f', 'a', 'w', 'p') OR provolatile NOT IN ('i', 's', 'v') OR proparallel NOT IN ('s', 'r', 'u')
+SELECT p1.oid, p1.proname FROM pg_proc p1 WHERE p1.prolang = 0 OR p1.prorettype = 0 OR p1.pronargs < 0 OR p1.pronargdefaults < 0 OR p1.pronargdefaults > p1.pronargs OR array_lower(p1.proargtypes, 1) <> 0 OR array_upper(p1.proargtypes, 1) <> p1.pronargs - 1 OR 0::oid = ANY(p1.proargtypes) OR procost <= 0 OR CASE WHEN proretset THEN prorows <= 0 ELSE prorows <> 0 END OR prokind NOT IN ('f', 'a', 'w', 'p') OR provolatile NOT IN ('i', 's', 'v') OR proparallel NOT IN ('s', 'r', 'u')
 == 002
 -- prosrc should never be null; it can be empty only if prosqlbody isn't null
 SELECT p1.oid, p1.proname
@@ -439,7 +439,7 @@ WHERE (proargmodes IS NOT NULL AND 'v' = any(proargmodes))
     IS DISTINCT FROM
     (provariadic != 0)
 --
-SELECT oid::regprocedure, proargmodes, provariadic FROM pg_proc WHERE (proargmodes IS NOT NULL AND 'v' = ANY(proargmodes)) IS DISTINCT FROM (provariadic <> 0)
+SELECT oid::regprocedure, proargmodes, provariadic FROM pg_proc WHERE (proargmodes IS NOT NULL AND 'v' = ANY(proargmodes)) IS DISTINCT FROM provariadic <> 0
 == 036
 -- Check for prosupport functions with the wrong signature
 SELECT p1.oid, p1.proname, p2.oid, p2.proname
@@ -919,7 +919,7 @@ SELECT * FROM funcdescs
     AND oprdesc NOT LIKE 'deprecated%'
     AND prodesc IS DISTINCT FROM oprdesc
 --
-WITH funcdescs AS (SELECT p.oid AS p_oid, proname, o.oid AS o_oid, pd.description AS prodesc, ('implementation of ' || oprname) || ' operator' AS expecteddesc, od.description AS oprdesc FROM pg_proc p JOIN pg_operator o ON oprcode = p.oid LEFT JOIN pg_description pd ON pd.objoid = p.oid AND pd.classoid = p.tableoid AND pd.objsubid = 0 LEFT JOIN pg_description od ON od.objoid = o.oid AND od.classoid = o.tableoid AND od.objsubid = 0 WHERE o.oid <= 9999) SELECT * FROM funcdescs WHERE prodesc IS DISTINCT FROM expecteddesc AND oprdesc NOT LIKE 'deprecated%' AND prodesc IS DISTINCT FROM oprdesc
+WITH funcdescs AS (SELECT p.oid AS p_oid, proname, o.oid AS o_oid, pd.description AS prodesc, 'implementation of ' || oprname || ' operator' AS expecteddesc, od.description AS oprdesc FROM pg_proc p JOIN pg_operator o ON oprcode = p.oid LEFT JOIN pg_description pd ON pd.objoid = p.oid AND pd.classoid = p.tableoid AND pd.objsubid = 0 LEFT JOIN pg_description od ON od.objoid = o.oid AND od.classoid = o.tableoid AND od.objsubid = 0 WHERE o.oid <= 9999) SELECT * FROM funcdescs WHERE prodesc IS DISTINCT FROM expecteddesc AND oprdesc NOT LIKE 'deprecated%' AND prodesc IS DISTINCT FROM oprdesc
 == 072
 -- Show all the operator-implementation functions that have their own
 -- comments.  This should happen only in cases where the function and
@@ -942,7 +942,7 @@ SELECT p_oid, proname, prodesc FROM funcdescs
     AND oprdesc NOT LIKE 'deprecated%'
 ORDER BY 1
 --
-WITH funcdescs AS (SELECT p.oid AS p_oid, proname, o.oid AS o_oid, pd.description AS prodesc, ('implementation of ' || oprname) || ' operator' AS expecteddesc, od.description AS oprdesc FROM pg_proc p JOIN pg_operator o ON oprcode = p.oid LEFT JOIN pg_description pd ON pd.objoid = p.oid AND pd.classoid = p.tableoid AND pd.objsubid = 0 LEFT JOIN pg_description od ON od.objoid = o.oid AND od.classoid = o.tableoid AND od.objsubid = 0 WHERE o.oid <= 9999) SELECT p_oid, proname, prodesc FROM funcdescs WHERE prodesc IS DISTINCT FROM expecteddesc AND oprdesc NOT LIKE 'deprecated%' ORDER BY 1
+WITH funcdescs AS (SELECT p.oid AS p_oid, proname, o.oid AS o_oid, pd.description AS prodesc, 'implementation of ' || oprname || ' operator' AS expecteddesc, od.description AS oprdesc FROM pg_proc p JOIN pg_operator o ON oprcode = p.oid LEFT JOIN pg_description pd ON pd.objoid = p.oid AND pd.classoid = p.tableoid AND pd.objsubid = 0 LEFT JOIN pg_description od ON od.objoid = o.oid AND od.classoid = o.tableoid AND od.objsubid = 0 WHERE o.oid <= 9999) SELECT p_oid, proname, prodesc FROM funcdescs WHERE prodesc IS DISTINCT FROM expecteddesc AND oprdesc NOT LIKE 'deprecated%' ORDER BY 1
 == 073
 -- Operators that are commutator pairs should have identical volatility
 -- and leakproofness markings on their implementation functions.
@@ -1069,7 +1069,7 @@ WHERE a.aggfnoid = p.oid AND
      OR (pfn.pronargs > 4)
     )
 --
-SELECT a.aggfnoid::oid, p.proname, pfn.oid, pfn.proname FROM pg_aggregate a, pg_proc p, pg_proc pfn WHERE a.aggfnoid = p.oid AND a.aggfinalfn = pfn.oid AND (pfn.proretset OR NOT binary_coercible(pfn.prorettype, p.prorettype) OR NOT binary_coercible(a.aggtranstype, pfn.proargtypes[0]) OR CASE WHEN a.aggfinalextra THEN pfn.pronargs <> (p.pronargs + 1) ELSE pfn.pronargs <> (a.aggnumdirectargs + 1) END OR (pfn.pronargs > 1 AND NOT binary_coercible(p.proargtypes[0], pfn.proargtypes[1])) OR (pfn.pronargs > 2 AND NOT binary_coercible(p.proargtypes[1], pfn.proargtypes[2])) OR (pfn.pronargs > 3 AND NOT binary_coercible(p.proargtypes[2], pfn.proargtypes[3])) OR pfn.pronargs > 4)
+SELECT a.aggfnoid::oid, p.proname, pfn.oid, pfn.proname FROM pg_aggregate a, pg_proc p, pg_proc pfn WHERE a.aggfnoid = p.oid AND a.aggfinalfn = pfn.oid AND (pfn.proretset OR NOT binary_coercible(pfn.prorettype, p.prorettype) OR NOT binary_coercible(a.aggtranstype, pfn.proargtypes[0]) OR CASE WHEN a.aggfinalextra THEN pfn.pronargs <> p.pronargs + 1 ELSE pfn.pronargs <> a.aggnumdirectargs + 1 END OR (pfn.pronargs > 1 AND NOT binary_coercible(p.proargtypes[0], pfn.proargtypes[1])) OR (pfn.pronargs > 2 AND NOT binary_coercible(p.proargtypes[1], pfn.proargtypes[2])) OR (pfn.pronargs > 3 AND NOT binary_coercible(p.proargtypes[2], pfn.proargtypes[3])) OR pfn.pronargs > 4)
 == 082
 -- If transfn is strict then either initval should be non-NULL, or
 -- input type should match transtype so that the first non-null input
@@ -1178,7 +1178,7 @@ WHERE a.aggfnoid = p.oid AND
      OR (pfn.pronargs > 4)
     )
 --
-SELECT a.aggfnoid::oid, p.proname, pfn.oid, pfn.proname FROM pg_aggregate a, pg_proc p, pg_proc pfn WHERE a.aggfnoid = p.oid AND a.aggmfinalfn = pfn.oid AND (pfn.proretset OR NOT binary_coercible(pfn.prorettype, p.prorettype) OR NOT binary_coercible(a.aggmtranstype, pfn.proargtypes[0]) OR CASE WHEN a.aggmfinalextra THEN pfn.pronargs <> (p.pronargs + 1) ELSE pfn.pronargs <> (a.aggnumdirectargs + 1) END OR (pfn.pronargs > 1 AND NOT binary_coercible(p.proargtypes[0], pfn.proargtypes[1])) OR (pfn.pronargs > 2 AND NOT binary_coercible(p.proargtypes[1], pfn.proargtypes[2])) OR (pfn.pronargs > 3 AND NOT binary_coercible(p.proargtypes[2], pfn.proargtypes[3])) OR pfn.pronargs > 4)
+SELECT a.aggfnoid::oid, p.proname, pfn.oid, pfn.proname FROM pg_aggregate a, pg_proc p, pg_proc pfn WHERE a.aggfnoid = p.oid AND a.aggmfinalfn = pfn.oid AND (pfn.proretset OR NOT binary_coercible(pfn.prorettype, p.prorettype) OR NOT binary_coercible(a.aggmtranstype, pfn.proargtypes[0]) OR CASE WHEN a.aggmfinalextra THEN pfn.pronargs <> p.pronargs + 1 ELSE pfn.pronargs <> a.aggnumdirectargs + 1 END OR (pfn.pronargs > 1 AND NOT binary_coercible(p.proargtypes[0], pfn.proargtypes[1])) OR (pfn.pronargs > 2 AND NOT binary_coercible(p.proargtypes[1], pfn.proargtypes[2])) OR (pfn.pronargs > 3 AND NOT binary_coercible(p.proargtypes[2], pfn.proargtypes[3])) OR pfn.pronargs > 4)
 == 089
 -- If mtransfn is strict then either minitval should be non-NULL, or
 -- input type should match mtranstype so that the first non-null input
@@ -1620,7 +1620,7 @@ WHERE array_lower(indkey, 1) != 0 OR array_upper(indkey, 1) != indnatts-1 OR
     array_lower(indcollation, 1) != 0 OR array_upper(indcollation, 1) != indnatts-1 OR
     array_lower(indoption, 1) != 0 OR array_upper(indoption, 1) != indnatts-1
 --
-SELECT indexrelid, indrelid FROM pg_index WHERE array_lower(indkey, 1) <> 0 OR array_upper(indkey, 1) <> (indnatts - 1) OR array_lower(indclass, 1) <> 0 OR array_upper(indclass, 1) <> (indnatts - 1) OR array_lower(indcollation, 1) <> 0 OR array_upper(indcollation, 1) <> (indnatts - 1) OR array_lower(indoption, 1) <> 0 OR array_upper(indoption, 1) <> (indnatts - 1)
+SELECT indexrelid, indrelid FROM pg_index WHERE array_lower(indkey, 1) <> 0 OR array_upper(indkey, 1) <> indnatts - 1 OR array_lower(indclass, 1) <> 0 OR array_upper(indclass, 1) <> indnatts - 1 OR array_lower(indcollation, 1) <> 0 OR array_upper(indcollation, 1) <> indnatts - 1 OR array_lower(indoption, 1) <> 0 OR array_upper(indoption, 1) <> indnatts - 1
 == 128
 -- Check that opclasses and collations match the underlying columns.
 -- (As written, this test ignores expression indexes.)

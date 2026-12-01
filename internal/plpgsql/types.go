@@ -9,7 +9,7 @@ import (
 	"github.com/sqlc-dev/oliphant/internal/parse"
 )
 
-// This file ports the type-resolution pipeline of the 18.0.0 libpg_query
+// This file ports the type-resolution pipeline of the 18.1.0 libpg_query
 // build: the real parse_datatype / typeStringToTypeName / LookupTypeName /
 // build_datatype flow, backed by the mocked mini-catalog
 // (scripts/mocks/*.c + src/include/pg_query_pg_type.c). The catalog serves

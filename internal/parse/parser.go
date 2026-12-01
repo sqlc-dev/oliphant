@@ -1,5 +1,5 @@
 // Package parse is the hand-written recursive-descent port of the pinned
-// grammar (internal/reference/gram.y, libpg_query 18.0.0). One parse*
+// grammar (internal/reference/gram.y, libpg_query 18.1.0). One parse*
 // method per production, each with an attribution comment naming the gram.y
 // rule it implements; the support functions at the bottom of gram.y live in
 // gram_support.go with the same names.
@@ -10,8 +10,8 @@ import (
 	"github.com/sqlc-dev/oliphant/internal/lexer"
 )
 
-// pgVersionNum is the pinned PG_VERSION_NUM (PostgreSQL 18.4).
-const pgVersionNum = 180004
+// pgVersionNum is the pinned PG_VERSION_NUM (PostgreSQL 18.6).
+const pgVersionNum = 180006
 
 // parser holds one parse's state: the filtered token stream (base_yylex
 // semantics) buffered as the grammar pulls it, so lookahead never runs

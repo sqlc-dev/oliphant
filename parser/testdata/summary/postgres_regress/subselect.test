@@ -2189,6 +2189,238 @@ FUNCTION: name="tattle" function="tattle" schema="" ctx=DDL
 STMT: DropStmt
 == 242
 |--
+-- check that an upper-level qual is not pushed down if its operator is from a
+-- different btree opfamily than the subquery's grouping eqop
+|--
+BEGIN
+--
+STMT: TransactionStmt
+== 243
+CREATE TYPE t_rec AS (x numeric)
+--
+STMT: CompositeTypeStmt
+== 244
+CREATE TEMP TABLE pdt (id int, a t_rec)
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=DDL
+STMT: CreateStmt
+== 245
+INSERT INTO pdt VALUES
+  (1, ROW(1.00)::t_rec),
+  (2, ROW(1.0)::t_rec),
+  (3, ROW(2)::t_rec)
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=DML
+STMT: InsertStmt
+STMT: SelectStmt
+== 246
+-- DISTINCT ON: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+== 247
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+== 248
+-- Window function PARTITION BY: conflict, qual stays outside the WindowAgg
+EXPLAIN (COSTS OFF)
+SELECT * FROM (
+  SELECT id, a, count(*) OVER (PARTITION BY a) AS cnt FROM pdt
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+== 249
+SELECT * FROM (
+  SELECT id, a, count(*) OVER (PARTITION BY a) AS cnt FROM pdt
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FUNCTION: name="count" function="count" schema="" ctx=Call
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+== 250
+-- Plain DISTINCT: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+== 251
+SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+== 252
+-- Positive: compatible opfamily, safe to push past the grouping
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a = ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+== 253
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a = ROW(1.0)::t_rec
+--
+TABLE: name="pdt" schema="" table="pdt" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+== 254
+-- Set operations: any operation other than UNION ALL groups rows by equality,
+-- so the same opfamily-mismatch rules apply.
+CREATE TEMP TABLE u1 (a t_rec)
+--
+TABLE: name="u1" schema="" table="u1" ctx=DDL
+STMT: CreateStmt
+== 255
+CREATE TEMP TABLE u2 (a t_rec)
+--
+TABLE: name="u2" schema="" table="u2" ctx=DDL
+STMT: CreateStmt
+== 256
+INSERT INTO u1 VALUES (ROW(1.00)::t_rec), (ROW(1.0)::t_rec)
+--
+TABLE: name="u1" schema="" table="u1" ctx=DML
+STMT: InsertStmt
+STMT: SelectStmt
+== 257
+INSERT INTO u2 VALUES (ROW(1.0)::t_rec)
+--
+TABLE: name="u2" schema="" table="u2" ctx=DML
+STMT: InsertStmt
+STMT: SelectStmt
+== 258
+-- UNION: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+== 259
+SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+== 260
+-- INTERSECT: same
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+== 261
+SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+== 262
+-- INTERSECT ALL: still groups
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+== 263
+SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+== 264
+-- UNION ALL of (UNION ...): an inner grouping node still exposes the
+-- conflict to a qual pushed down through the outer UNION ALL.
+EXPLAIN (COSTS OFF)
+SELECT * FROM (
+  (SELECT a FROM u1 UNION SELECT a FROM u2)
+  UNION ALL
+  SELECT a FROM u2
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+== 265
+SELECT * FROM (
+  (SELECT a FROM u1 UNION SELECT a FROM u2)
+  UNION ALL
+  SELECT a FROM u2
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+== 266
+-- UNION ALL only: no grouping anywhere, pushdown remains allowed.
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: ExplainStmt
+STMT: SelectStmt
+== 267
+SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+TABLE: name="u1" schema="" table="u1" ctx=Select
+TABLE: name="u2" schema="" table="u2" ctx=Select
+FILTER: schema="" table="" column="a"
+STMT: SelectStmt
+== 268
+ROLLBACK
+--
+STMT: TransactionStmt
+== 269
+|--
 -- Test that LIMIT can be pushed to SORT through a subquery that just projects
 -- columns.  We check for that having happened by looking to see if EXPLAIN
 -- ANALYZE shows that a top-N sort was used.  We must suppress or filter away
@@ -2198,7 +2430,7 @@ create table sq_limit (pk int primary key, c1 int, c2 int)
 --
 TABLE: name="sq_limit" schema="" table="sq_limit" ctx=DDL
 STMT: CreateStmt
-== 243
+== 270
 insert into sq_limit values
     (1, 1, 1),
     (2, 2, 2),
@@ -2212,7 +2444,7 @@ insert into sq_limit values
 TABLE: name="sq_limit" schema="" table="sq_limit" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
-== 244
+== 271
 create function explain_sq_limit() returns setof text language plpgsql as
 $$
 declare ln text;
@@ -2229,27 +2461,27 @@ $$
 --
 FUNCTION: name="explain_sq_limit" function="explain_sq_limit" schema="" ctx=DDL
 STMT: CreateFunctionStmt
-== 245
+== 272
 select * from explain_sq_limit()
 --
 FUNCTION: name="explain_sq_limit" function="explain_sq_limit" schema="" ctx=Call
 STMT: SelectStmt
-== 246
+== 273
 select * from (select pk,c2 from sq_limit order by c1,pk) as x limit 3
 --
 TABLE: name="sq_limit" schema="" table="sq_limit" ctx=Select
 STMT: SelectStmt
-== 247
+== 274
 drop function explain_sq_limit()
 --
 FUNCTION: name="explain_sq_limit" function="explain_sq_limit" schema="" ctx=DDL
 STMT: DropStmt
-== 248
+== 275
 drop table sq_limit
 --
 TABLE: name="sq_limit" schema="" table="sq_limit" ctx=DDL
 STMT: DropStmt
-== 249
+== 276
 |--
 -- Ensure that backward scan direction isn't propagated into
 -- expression subqueries (bug #15336)
@@ -2258,25 +2490,25 @@ STMT: DropStmt
 begin
 --
 STMT: TransactionStmt
-== 250
+== 277
 declare c1 scroll cursor for
  select * from generate_series(1,4) i
   where i <> all (values (2),(3))
 --
 STMT: DeclareCursorStmt
-== 251
+== 278
 move forward all in c1
 --
 STMT: FetchStmt
-== 252
+== 279
 fetch backward all in c1
 --
 STMT: FetchStmt
-== 253
+== 280
 commit
 --
 STMT: TransactionStmt
-== 254
+== 281
 |--
 -- Check that JsonConstructorExpr is treated as non-strict, and thus can be
 -- wrapped in a PlaceHolderVar
@@ -2285,18 +2517,18 @@ STMT: TransactionStmt
 begin
 --
 STMT: TransactionStmt
-== 255
+== 282
 create temp table json_tab (a int)
 --
 TABLE: name="json_tab" schema="" table="json_tab" ctx=DDL
 STMT: CreateStmt
-== 256
+== 283
 insert into json_tab values (1)
 --
 TABLE: name="json_tab" schema="" table="json_tab" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
-== 257
+== 284
 explain (verbose, costs off)
 select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false
 --
@@ -2306,7 +2538,7 @@ ALIAS: "t1"="json_tab"
 ALIAS: "t2"="json_tab"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 258
+== 285
 select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false
 --
 TABLE: name="json_tab" schema="" table="json_tab" ctx=Select
@@ -2314,11 +2546,11 @@ TABLE: name="json_tab" schema="" table="json_tab" ctx=Select
 ALIAS: "t1"="json_tab"
 ALIAS: "t2"="json_tab"
 STMT: SelectStmt
-== 259
+== 286
 rollback
 --
 STMT: TransactionStmt
-== 260
+== 287
 |--
 -- Verify that we correctly flatten cases involving a subquery output
 -- expression that doesn't need to be wrapped in a PlaceHolderVar
@@ -2339,7 +2571,7 @@ FILTER: schema="" table="" column="tname"
 FILTER: schema="" table="" column="attnum"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 261
+== 288
 select tname, attname from (
 select relname::information_schema.sql_identifier as tname, * from
   (select * from pg_class c) ss1) ss2
@@ -2353,7 +2585,7 @@ ALIAS: "c"="pg_class"
 FILTER: schema="" table="" column="tname"
 FILTER: schema="" table="" column="attnum"
 STMT: SelectStmt
-== 262
+== 289
 -- Check behavior when there's a lateral reference in the output expression
 explain (verbose, costs off)
 select t1.ten, sum(x) from
@@ -2370,7 +2602,7 @@ ALIAS: "t2"="tenk1"
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
-== 263
+== 290
 select t1.ten, sum(x) from
   tenk1 t1 left join lateral (
     select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
@@ -2384,7 +2616,7 @@ ALIAS: "t1"="tenk1"
 ALIAS: "t2"="tenk1"
 FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: SelectStmt
-== 264
+== 291
 explain (verbose, costs off)
 select t1.q1, x from
   int8_tbl t1 left join
@@ -2401,7 +2633,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 265
+== 292
 select t1.q1, x from
   int8_tbl t1 left join
   (int8_tbl t2 left join
@@ -2416,7 +2648,7 @@ ALIAS: "t1"="int8_tbl"
 ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: SelectStmt
-== 266
+== 293
 -- strict expressions containing variables of rels under the same lowest
 -- nulling outer join can escape being wrapped
 explain (verbose, costs off)
@@ -2435,7 +2667,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 267
+== 294
 select t1.q1, x from
   int8_tbl t1 left join
   (int8_tbl t2 inner join
@@ -2450,7 +2682,7 @@ ALIAS: "t1"="int8_tbl"
 ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: SelectStmt
-== 268
+== 295
 -- otherwise we need to wrap the strict expressions
 explain (verbose, costs off)
 select t1.q1, x from
@@ -2468,7 +2700,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 269
+== 296
 select t1.q1, x from
   int8_tbl t1 left join
   (int8_tbl t2 left join
@@ -2483,7 +2715,7 @@ ALIAS: "t1"="int8_tbl"
 ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: SelectStmt
-== 270
+== 297
 -- lateral references for simple Vars can escape being wrapped if the
 -- referenced rel is under the same lowest nulling outer join
 explain (verbose, costs off)
@@ -2502,7 +2734,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 271
+== 298
 select t1.q1, x from
   int8_tbl t1 left join
   (int8_tbl t2 inner join
@@ -2517,7 +2749,7 @@ ALIAS: "t1"="int8_tbl"
 ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: SelectStmt
-== 272
+== 299
 -- otherwise we need to wrap the Vars
 explain (verbose, costs off)
 select t1.q1, x from
@@ -2535,7 +2767,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 273
+== 300
 select t1.q1, x from
   int8_tbl t1 left join
   (int8_tbl t2 left join
@@ -2550,7 +2782,7 @@ ALIAS: "t1"="int8_tbl"
 ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 STMT: SelectStmt
-== 274
+== 301
 -- lateral references for PHVs can also escape being wrapped if the
 -- referenced rel is under the same lowest nulling outer join
 explain (verbose, costs off)
@@ -2572,7 +2804,7 @@ ALIAS: "t3"="int8_tbl"
 ALIAS: "t4"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 275
+== 302
 select ss2.* from
   int8_tbl t1 left join
   (int8_tbl t2 left join
@@ -2590,7 +2822,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 ALIAS: "t4"="int8_tbl"
 STMT: SelectStmt
-== 276
+== 303
 -- otherwise we need to wrap the PHVs
 explain (verbose, costs off)
 select ss2.* from
@@ -2611,7 +2843,7 @@ ALIAS: "t3"="int8_tbl"
 ALIAS: "t4"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 277
+== 304
 select ss2.* from
   int8_tbl t1 left join
   (int8_tbl t2 left join
@@ -2629,7 +2861,7 @@ ALIAS: "t2"="int8_tbl"
 ALIAS: "t3"="int8_tbl"
 ALIAS: "t4"="int8_tbl"
 STMT: SelectStmt
-== 278
+== 305
 |--
 -- Tests for CTE inlining behavior
 |--
@@ -2644,7 +2876,7 @@ CTE: "x"
 FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 279
+== 306
 -- Explicitly request materialization
 explain (verbose, costs off)
 with x as materialized (select * from (select f1 from subselect_tbl) ss)
@@ -2655,7 +2887,7 @@ CTE: "x"
 FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 280
+== 307
 -- Stable functions are safe to inline
 explain (verbose, costs off)
 with x as (select * from (select f1, now() from subselect_tbl) ss)
@@ -2667,7 +2899,7 @@ FUNCTION: name="now" function="now" schema="" ctx=Call
 FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 281
+== 308
 -- Volatile functions prevent inlining
 explain (verbose, costs off)
 with x as (select * from (select f1, random() from subselect_tbl) ss)
@@ -2679,7 +2911,7 @@ FUNCTION: name="random" function="random" schema="" ctx=Call
 FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 282
+== 309
 -- SELECT FOR UPDATE cannot be inlined
 explain (verbose, costs off)
 with x as (select * from (select f1 from subselect_tbl for update) ss)
@@ -2690,7 +2922,7 @@ CTE: "x"
 FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 283
+== 310
 -- Multiply-referenced CTEs are inlined only when requested
 explain (verbose, costs off)
 with x as (select * from (select f1, now() as n from subselect_tbl) ss)
@@ -2704,7 +2936,7 @@ FILTER: schema="" table="x" column="n"
 FILTER: schema="" table="x2" column="n"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 284
+== 311
 explain (verbose, costs off)
 with x as not materialized (select * from (select f1, now() as n from subselect_tbl) ss)
 select * from x, x x2 where x.n = x2.n
@@ -2717,7 +2949,7 @@ FILTER: schema="" table="x" column="n"
 FILTER: schema="" table="x2" column="n"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 285
+== 312
 -- Multiply-referenced CTEs can't be inlined if they contain outer self-refs
 explain (verbose, costs off)
 with recursive x(a) as
@@ -2737,7 +2969,7 @@ FILTER: schema="" table="z" column="a"
 FILTER: schema="" table="z1" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 286
+== 313
 with recursive x(a) as
   ((values ('a'), ('b'))
    union all
@@ -2754,7 +2986,7 @@ FUNCTION: name="length" function="length" schema="" ctx=Call
 FILTER: schema="" table="z" column="a"
 FILTER: schema="" table="z1" column="a"
 STMT: SelectStmt
-== 287
+== 314
 explain (verbose, costs off)
 with recursive x(a) as
   ((values ('a'), ('b'))
@@ -2772,7 +3004,7 @@ FILTER: schema="" table="z" column="a"
 FILTER: schema="" table="z" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 288
+== 315
 with recursive x(a) as
   ((values ('a'), ('b'))
    union all
@@ -2788,28 +3020,28 @@ FUNCTION: name="length" function="length" schema="" ctx=Call
 FILTER: schema="" table="z" column="a"
 FILTER: schema="" table="z" column="a"
 STMT: SelectStmt
-== 289
+== 316
 -- Check handling of outer references
 explain (verbose, costs off)
 with x as (select * from int4_tbl)
 select * from (with y as (select * from x) select * from y) ss
 --
 TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
-CTE: "y"
 CTE: "x"
+CTE: "y"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 290
+== 317
 explain (verbose, costs off)
 with x as materialized (select * from int4_tbl)
 select * from (with y as (select * from x) select * from y) ss
 --
 TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
-CTE: "y"
 CTE: "x"
+CTE: "y"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 291
+== 318
 -- Ensure that we inline the correct CTE when there are
 -- multiple CTEs with the same name
 explain (verbose, costs off)
@@ -2820,7 +3052,7 @@ CTE: "x"
 CTE: "x"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 292
+== 319
 -- Row marks are not pushed into CTEs
 explain (verbose, costs off)
 with x as (select * from subselect_tbl)
@@ -2830,7 +3062,7 @@ TABLE: name="subselect_tbl" schema="" table="subselect_tbl" ctx=Select
 CTE: "x"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 293
+== 320
 -- Pull up direct-correlated ANY_SUBLINKs
 explain (costs off)
 select * from tenk1 A where hundred in (select hundred from tenk2 B where B.odd = A.odd)
@@ -2844,7 +3076,7 @@ FILTER: schema="" table="b" column="odd"
 FILTER: schema="" table="a" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 294
+== 321
 explain (costs off)
 select * from tenk1 A where exists
 (select 1 from tenk2 B
@@ -2862,7 +3094,7 @@ FILTER: schema="" table="c" column="odd"
 FILTER: schema="" table="b" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 295
+== 322
 -- we should only try to pull up the sublink into RHS of a left join
 -- but a.hundred is not available.
 explain (costs off)
@@ -2879,7 +3111,7 @@ FILTER: schema="" table="c" column="odd"
 FILTER: schema="" table="b" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 296
+== 323
 -- we should only try to pull up the sublink into RHS of a left join
 -- but a.odd is not available for this.
 explain (costs off)
@@ -2896,7 +3128,7 @@ FILTER: schema="" table="c" column="odd"
 FILTER: schema="" table="a" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 297
+== 324
 -- should be able to pull up since all the references are available.
 explain (costs off)
 SELECT * FROM tenk1 A LEFT JOIN tenk2 B
@@ -2912,7 +3144,7 @@ FILTER: schema="" table="c" column="odd"
 FILTER: schema="" table="b" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 298
+== 325
 -- we can pull up the sublink into the inner JoinExpr.
 explain (costs off)
 SELECT * FROM tenk1 A INNER JOIN tenk2 B
@@ -2930,7 +3162,7 @@ FILTER: schema="" table="c" column="odd"
 FILTER: schema="" table="b" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 299
+== 326
 -- we can pull up the aggregate sublink into RHS of a left join.
 explain (costs off)
 SELECT * FROM tenk1 A LEFT JOIN tenk2 B
@@ -2947,7 +3179,7 @@ FILTER: schema="" table="c" column="odd"
 FILTER: schema="" table="b" column="odd"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 300
+== 327
 |--
 -- Test VALUES to ARRAY (VtA) transformation
 |--
@@ -2962,7 +3194,7 @@ FILTER: schema="" table="onek" column="stringu1"
 FILTER: schema="" table="v" column="i"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 301
+== 328
 -- VtA transformation for a composite argument is not supported
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
@@ -2974,7 +3206,7 @@ FILTER: schema="" table="" column="unique1"
 FILTER: schema="" table="" column="ten"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 302
+== 329
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
     WHERE unique1 IN (VALUES(10000), (2), (389), (1000), (2000), (10029))
@@ -2984,7 +3216,7 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 303
+== 330
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
     WHERE unique1 IN (VALUES(1200), (1))
@@ -2993,7 +3225,7 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 304
+== 331
 -- Recursive evaluation of constant queries is not yet supported
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
@@ -3003,7 +3235,7 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 305
+== 332
 EXPLAIN (COSTS OFF)
 SELECT unique1, stringu1 FROM onek WHERE stringu1::name IN (VALUES('RFAAAA'), ('VJAAAA'))
 --
@@ -3011,7 +3243,7 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 FILTER: schema="" table="" column="stringu1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 306
+== 333
 EXPLAIN (COSTS OFF)
 SELECT unique1, stringu1 FROM onek WHERE stringu1::text IN (VALUES('RFAAAA'), ('VJAAAA'))
 --
@@ -3019,7 +3251,7 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 FILTER: schema="" table="" column="stringu1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 307
+== 334
 EXPLAIN (COSTS OFF)
 SELECT * from onek WHERE unique1 in (VALUES(1200::bigint), (1))
 --
@@ -3027,7 +3259,7 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 308
+== 335
 -- VtA shouldn't depend on the side of the join probing with the VALUES expression.
 EXPLAIN (COSTS OFF)
 SELECT c.unique1,c.ten FROM tenk1 c JOIN onek a USING (ten)
@@ -3040,7 +3272,7 @@ ALIAS: "c"="tenk1"
 FILTER: schema="" table="a" column="ten"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 309
+== 336
 EXPLAIN (COSTS OFF)
 SELECT c.unique1,c.ten FROM tenk1 c JOIN onek a USING (ten)
 WHERE c.ten IN (VALUES (1), (2))
@@ -3052,7 +3284,7 @@ ALIAS: "c"="tenk1"
 FILTER: schema="" table="c" column="ten"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 310
+== 337
 -- Constant expressions are simplified
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE sin(two ) +four IN (VALUES (sin(0.5)), (2))
@@ -3065,7 +3297,7 @@ FILTER: schema="" table="" column="two"
 FILTER: schema="" table="" column="four"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 311
+== 338
 EXPLAIN (COSTS OFF)
 
 -- VtA allows NULLs in the list
@@ -3079,7 +3311,7 @@ FILTER: schema="" table="" column="two"
 FILTER: schema="" table="" column="four"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 312
+== 339
 -- VtA is supported for custom plans where params are substituted with
 -- constants.  VtA is not supported with generic plans where params prevent
 -- us from building a constant array.
@@ -3094,35 +3326,35 @@ FILTER: schema="" table="" column="two"
 FILTER: schema="" table="" column="four"
 STMT: PrepareStmt
 STMT: SelectStmt
-== 313
+== 340
 EXPLAIN (COSTS OFF) EXECUTE test(42, 3.14, '-1.5')
 --
 STMT: ExplainStmt
 STMT: ExecuteStmt
-== 314
+== 341
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, NULL)
 --
 STMT: ExplainStmt
 STMT: ExecuteStmt
-== 315
+== 342
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')
 --
 STMT: ExplainStmt
 STMT: ExecuteStmt
-== 316
+== 343
 SET plan_cache_mode = 'force_generic_plan'
 --
 STMT: VariableSetStmt
-== 317
+== 344
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')
 --
 STMT: ExplainStmt
 STMT: ExecuteStmt
-== 318
+== 345
 RESET plan_cache_mode
 --
 STMT: VariableSetStmt
-== 319
+== 346
 --  VtA doesn't support LIMIT, OFFSET, and ORDER BY clauses
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) OFFSET 1)
@@ -3131,7 +3363,7 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 320
+== 347
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) ORDER BY 1)
 --
@@ -3139,7 +3371,7 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 321
+== 348
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) LIMIT 1)
 --
@@ -3147,7 +3379,7 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 322
+== 349
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t
 WHERE unique1 IN (VALUES (0), ((2 IN (SELECT unique2 FROM onek c
@@ -3162,7 +3394,7 @@ FILTER: schema="" table="c" column="unique2"
 FILTER: schema="" table="t" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 323
+== 350
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t
 WHERE unique1 IN (VALUES (0), ((2 IN (SELECT unique2 FROM onek c
@@ -3177,7 +3409,7 @@ FILTER: schema="" table="" column="unique1"
 FILTER: schema="" table="c" column="unique2"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 324
+== 351
 -- VtA is not allowed with subqueries
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), ((2 IN
@@ -3189,7 +3421,7 @@ ALIAS: "t"="onek"
 FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 325
+== 352
 -- VtA is not allowed with non-constant expressions
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), (unique2))
@@ -3199,7 +3431,7 @@ ALIAS: "t"="onek"
 FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 326
+== 353
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek t1, lateral (SELECT * FROM onek t2 WHERE t2.ten IN (values (t1.ten), (1)))
 --
@@ -3210,7 +3442,7 @@ ALIAS: "t2"="onek"
 FILTER: schema="" table="t2" column="ten"
 STMT: ExplainStmt
 STMT: SelectStmt
-== 327
+== 354
 -- VtA causes the whole expression to be evaluated as a constant
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t WHERE 1.0::integer IN ((VALUES (1), (3)))

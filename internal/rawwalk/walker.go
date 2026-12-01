@@ -191,7 +191,7 @@ func WalkChildren(item any, cb func(any) bool) bool {
 	case *ast.MergeWhenClause:
 		return w(v.Condition, wl(v.TargetList), wl(v.Values))
 	// ReturningClause is walked by PG 18's raw_expression_tree_walker, but
-	// pg_query_raw_tree_walker_supports was not extended to it at 18.0.0 —
+	// pg_query_raw_tree_walker_supports was not extended to it at 18.1.0 —
 	// the summary walks visit the node and never descend (default arm).
 	case *ast.SelectStmt:
 		return w(wl(v.DistinctClause), v.IntoClause, wl(v.TargetList),

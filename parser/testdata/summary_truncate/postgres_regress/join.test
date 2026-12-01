@@ -2496,7 +2496,7 @@ FILTER: schema="" table="b" column="thousand"
 FILTER: schema="" table="b" column="fivethous"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, tenk1 b WHERE a.hundred = b.thousand AND (b.fiv..."
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, tenk1 b WHERE a.hundred = b.thousand AND b.five..."
 == 225
 -- truncate_limit: 100
 select count(*) from tenk1 a, tenk1 b
@@ -2511,7 +2511,7 @@ FILTER: schema="" table="a" column="hundred"
 FILTER: schema="" table="b" column="thousand"
 FILTER: schema="" table="b" column="fivethous"
 STMT: SelectStmt
-TRUNCATED: "SELECT count(*) FROM tenk1 a, tenk1 b WHERE a.hundred = b.thousand AND (b.fivethous % 10) < 10"
+TRUNCATED: "SELECT count(*) FROM tenk1 a, tenk1 b WHERE a.hundred = b.thousand AND b.fivethous % 10 < 10"
 == 226
 -- truncate_limit: 100
 reset work_mem
@@ -2869,7 +2869,7 @@ FILTER: schema="" table="tt5" column="f1"
 FILTER: schema="" table="tt5" column="f2"
 FILTER: schema="" table="tt6" column="f2"
 STMT: SelectStmt
-TRUNCATED: "SELECT * FROM tt5, tt6 WHERE tt5.f1 = tt6.f1 AND tt5.f1 = (tt5.f2 - tt6.f2)"
+TRUNCATED: "SELECT * FROM tt5, tt6 WHERE tt5.f1 = tt6.f1 AND tt5.f1 = tt5.f2 - tt6.f2"
 == 258
 -- truncate_limit: 100
 |--
@@ -4075,18 +4075,38 @@ STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ...) ss1 LEFT JOIN (SELECT ...) ss2 ON true, LATERAL (SELECT ... LIMIT 1) ss3"
 == 352
 -- truncate_limit: 100
+-- Also, we mustn't remove an RTE_RESULT that is the only baserel where a PHV
+-- can be evaluated, even when the PHV's phrels also mention an outer join.
+explain (verbose, costs off)
+select * from (values (1),(2)) v(x)
+  left join (select q from (select 7 as q from (select where false) ss1) ss2
+             left join (select 8 as z) ss3 on true) ss4 on true
+--
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (VALUES (1), (2)) v(x) LEFT JOIN (SELECT q FROM (SELEC..."
+== 353
+-- truncate_limit: 100
+select * from (values (1),(2)) v(x)
+  left join (select q from (select 7 as q from (select where false) ss1) ss2
+             left join (select 8 as z) ss3 on true) ss4 on true
+--
+STMT: SelectStmt
+TRUNCATED: "SELECT * FROM (VALUES (...)) v(x) LEFT JOIN (SELECT q FROM (SELECT ... FROM (...) ss1) ss2 LEFT J..."
+== 354
+-- truncate_limit: 100
 -- This example demonstrates the folly of our old "have_dangerous_phv" logic
 begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 353
+== 355
 -- truncate_limit: 100
 set local from_collapse_limit to 2
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET LOCAL from_collapse_limit TO 2"
-== 354
+== 356
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from int8_tbl t1
@@ -4105,27 +4125,27 @@ ALIAS: "t3"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN (SELECT COALESCE(t2.q1 + x, 0) F..."
-== 355
+== 357
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 356
+== 358
 -- truncate_limit: 100
 -- ... not that the initial replacement didn't have some bugs too
 begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 357
+== 359
 -- truncate_limit: 100
 create temp table t(i int primary key)
 --
 TABLE: name="t" schema="" table="t" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE t (i int PRIMARY KEY)"
-== 358
+== 360
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from t t1
@@ -4144,7 +4164,7 @@ ALIAS: "t4"="t"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM t t1 LEFT JOIN (SELECT 1 AS x, * FROM t t2(i2)) t2ss O..."
-== 359
+== 361
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from
@@ -4161,13 +4181,13 @@ TABLE: name="t" schema="" table="t" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (SELECT k FROM (SELECT i, COALESCE(i, j) AS k FROM (SE..."
-== 360
+== 362
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 361
+== 363
 -- truncate_limit: 100
 -- PHVs containing SubLinks are quite tricky to get right
 explain (verbose, costs off)
@@ -4191,7 +4211,7 @@ FILTER: schema="" table="" column="x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl i8 JOIN (SELECT (SELECT true) AS x FROM int4_..."
-== 362
+== 364
 -- truncate_limit: 100
 explain (verbose, costs off)
 select *
@@ -4214,7 +4234,7 @@ FILTER: schema="" table="" column="x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl i8 JOIN (SELECT (SELECT true) AS x FROM int4_..."
-== 363
+== 365
 -- truncate_limit: 100
 -- Test proper handling of appendrel PHVs during useless-RTE removal
 explain (costs off)
@@ -4232,7 +4252,7 @@ FILTER: schema="" table="" column="b"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT 0 AS z) t1 LEFT JOIN (SELECT true AS a) t2 ON true, LAT..."
-== 364
+== 366
 -- truncate_limit: 100
 select * from
   (select 0 as z) as t1
@@ -4247,7 +4267,7 @@ where b
 FILTER: schema="" table="" column="b"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ...) t1 LEFT JOIN (SELECT ...) t2 ON true, LATERAL (SELECT ... UNION ALL SE..."
-== 365
+== 367
 -- truncate_limit: 100
 -- Test PHV in a semijoin qual, which confused useless-RTE removal (bug #17700)
 explain (verbose, costs off)
@@ -4263,7 +4283,7 @@ FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) WITH ctetable AS NOT MATERIALIZED (SELECT 1 AS f1) SELECT * FROM cte..."
-== 366
+== 368
 -- truncate_limit: 100
 with ctetable as not materialized ( select 1 as f1 )
 select * from ctetable c1
@@ -4276,7 +4296,7 @@ CTE: "ctetable"
 FILTER: schema="" table="" column="f1"
 STMT: SelectStmt
 TRUNCATED: "WITH ctetable AS NOT MATERIALIZED (...) SELECT * FROM ctetable c1 WHERE ..."
-== 367
+== 369
 -- truncate_limit: 100
 -- Test PHV that winds up in a Result node, despite having nonempty nullingrels
 explain (verbose, costs off)
@@ -4294,7 +4314,7 @@ ALIAS: "t2"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT table_catalog, table_name FROM int4_tbl t1 JOIN (int8_tbl t2 ..."
-== 368
+== 370
 -- truncate_limit: 100
 -- Test handling of qual pushdown to appendrel members with non-Var outputs
 explain (verbose, costs off)
@@ -4308,21 +4328,21 @@ FILTER: schema="" table="ss" column="x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int4_tbl LEFT JOIN (SELECT 'foo'::text UNION ALL SELEC..."
-== 369
+== 371
 -- truncate_limit: 100
 -- Test computation of varnullingrels when translating appendrel Var
 begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 370
+== 372
 -- truncate_limit: 100
 create temp table t_append (a int not null, b int)
 --
 TABLE: name="t_append" schema="" table="t_append" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE t_append (a int NOT NULL, b int)"
-== 371
+== 373
 -- truncate_limit: 100
 insert into t_append values (1, 1)
 --
@@ -4330,7 +4350,7 @@ TABLE: name="t_append" schema="" table="t_append" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO t_append VALUES (1, 1)"
-== 372
+== 374
 -- truncate_limit: 100
 insert into t_append values (2, 3)
 --
@@ -4338,7 +4358,7 @@ TABLE: name="t_append" schema="" table="t_append" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO t_append VALUES (2, 3)"
-== 373
+== 375
 -- truncate_limit: 100
 explain (verbose, costs off)
 select t1.a, s.a from t_append t1
@@ -4356,7 +4376,7 @@ FILTER: schema="" table="s" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.a, s.a FROM t_append t1 LEFT JOIN t_append t2 ON t1.a = t2..."
-== 374
+== 376
 -- truncate_limit: 100
 select t1.a, s.a from t_append t1
   left join t_append t2 on t1.a = t2.b
@@ -4372,13 +4392,13 @@ ALIAS: "t2"="t_append"
 FILTER: schema="" table="s" column="a"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM t_append t1 LEFT JOIN t_append t2 ON t1.a = t2.b JOIN LATERAL (SELECT ... UNION A..."
-== 375
+== 377
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 376
+== 378
 -- truncate_limit: 100
 |--
 -- test inlining of immutable functions
@@ -4389,7 +4409,7 @@ $$ begin return i; end; $$ language plpgsql immutable
 FUNCTION: name="f_immutable_int4" function="f_immutable_int4" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION f_immutable_int4(i int) RETURNS int AS $$ begin return i; end; $$ LANGUAGE plpgsq..."
-== 377
+== 379
 -- truncate_limit: 100
 -- check optimization of function scan with join
 explain (costs off)
@@ -4403,7 +4423,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique1 FROM tenk1, (SELECT * FROM f_immutable_int4(1) x) x WHERE x = ..."
-== 378
+== 380
 -- truncate_limit: 100
 explain (verbose, costs off)
 select unique1, x.*
@@ -4418,7 +4438,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT unique1, x.* FROM tenk1, (SELECT *, random() FROM f_immutable..."
-== 379
+== 381
 -- truncate_limit: 100
 explain (costs off)
 select unique1 from tenk1, f_immutable_int4(1) x where x = unique1
@@ -4430,7 +4450,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique1 FROM tenk1, f_immutable_int4(1) x WHERE x = unique1"
-== 380
+== 382
 -- truncate_limit: 100
 explain (costs off)
 select unique1 from tenk1, lateral f_immutable_int4(1) x where x = unique1
@@ -4442,7 +4462,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique1 FROM tenk1, LATERAL f_immutable_int4(1) x WHERE x = unique1"
-== 381
+== 383
 -- truncate_limit: 100
 explain (costs off)
 select unique1 from tenk1, lateral f_immutable_int4(1) x where x in (select 17)
@@ -4453,7 +4473,7 @@ FILTER: schema="" table="" column="x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique1 FROM tenk1, LATERAL f_immutable_int4(1) x WHERE x IN (SELECT 17)"
-== 382
+== 384
 -- truncate_limit: 100
 explain (costs off)
 select unique1, x from tenk1 join f_immutable_int4(1) x on unique1 = x
@@ -4463,7 +4483,7 @@ FUNCTION: name="f_immutable_int4" function="f_immutable_int4" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique1, x FROM tenk1 JOIN f_immutable_int4(1) x ON unique1 = x"
-== 383
+== 385
 -- truncate_limit: 100
 explain (costs off)
 select unique1, x from tenk1 left join f_immutable_int4(1) x on unique1 = x
@@ -4473,7 +4493,7 @@ FUNCTION: name="f_immutable_int4" function="f_immutable_int4" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique1, x FROM tenk1 LEFT JOIN f_immutable_int4(1) x ON unique1 = x"
-== 384
+== 386
 -- truncate_limit: 100
 explain (costs off)
 select unique1, x from tenk1 right join f_immutable_int4(1) x on unique1 = x
@@ -4483,7 +4503,7 @@ FUNCTION: name="f_immutable_int4" function="f_immutable_int4" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique1, x FROM tenk1 RIGHT JOIN f_immutable_int4(1) x ON unique1 = x"
-== 385
+== 387
 -- truncate_limit: 100
 explain (costs off)
 select unique1, x from tenk1 full join f_immutable_int4(1) x on unique1 = x
@@ -4493,7 +4513,7 @@ FUNCTION: name="f_immutable_int4" function="f_immutable_int4" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique1, x FROM tenk1 FULL JOIN f_immutable_int4(1) x ON unique1 = x"
-== 386
+== 388
 -- truncate_limit: 100
 -- check that pullup of a const function allows further const-folding
 explain (costs off)
@@ -4505,7 +4525,7 @@ FILTER: schema="" table="" column="x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique1 FROM tenk1, f_immutable_int4(1) x WHERE x = 42"
-== 387
+== 389
 -- truncate_limit: 100
 -- test inlining of immutable functions with PlaceHolderVars
 explain (costs off)
@@ -4531,14 +4551,14 @@ FILTER: schema="" table="ss2" column="b3"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT nt3.id FROM nt3 nt3 LEFT JOIN (SELECT nt2.*, nt2.b1 OR i4 = 42 AS b3 F..."
-== 388
+== 390
 -- truncate_limit: 100
 drop function f_immutable_int4(int)
 --
 FUNCTION: name="f_immutable_int4" function="f_immutable_int4" schema="" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP FUNCTION f_immutable_int4(int)"
-== 389
+== 391
 -- truncate_limit: 100
 -- test inlining when function returns composite
 
@@ -4548,7 +4568,7 @@ $$select row($1,$2)::int8_tbl$$ language sql
 FUNCTION: name="mki8" function="mki8" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION mki8(bigint, bigint) RETURNS int8_tbl AS $$select row($1,$2)::int8_tbl$$ LANGUAGE..."
-== 390
+== 392
 -- truncate_limit: 100
 create function mki4(int) returns int4_tbl as
 $$select row($1)::int4_tbl$$ language sql
@@ -4556,7 +4576,7 @@ $$select row($1)::int4_tbl$$ language sql
 FUNCTION: name="mki4" function="mki4" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION mki4(int) RETURNS int4_tbl AS $$select row($1)::int4_tbl$$ LANGUAGE sql"
-== 391
+== 393
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from mki8(1,2)
@@ -4565,14 +4585,14 @@ FUNCTION: name="mki8" function="mki8" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM mki8(1, 2)"
-== 392
+== 394
 -- truncate_limit: 100
 select * from mki8(1,2)
 --
 FUNCTION: name="mki8" function="mki8" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM mki8(1, 2)"
-== 393
+== 395
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from mki4(42)
@@ -4581,28 +4601,28 @@ FUNCTION: name="mki4" function="mki4" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM mki4(42)"
-== 394
+== 396
 -- truncate_limit: 100
 select * from mki4(42)
 --
 FUNCTION: name="mki4" function="mki4" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM mki4(42)"
-== 395
+== 397
 -- truncate_limit: 100
 drop function mki8(bigint, bigint)
 --
 FUNCTION: name="mki8" function="mki8" schema="" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP FUNCTION mki8(bigint, bigint)"
-== 396
+== 398
 -- truncate_limit: 100
 drop function mki4(int)
 --
 FUNCTION: name="mki4" function="mki4" schema="" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP FUNCTION mki4(int)"
-== 397
+== 399
 -- truncate_limit: 100
 -- test const-folding of a whole-row Var into a per-field Var
 -- (need to inline a function to reach this case, else parser does it)
@@ -4612,7 +4632,7 @@ $$ select t.unique2; $$ language sql immutable
 FUNCTION: name="f_field_select" function="f_field_select" schema="" ctx=DDL
 STMT: CreateFunctionStmt
 TRUNCATED: "CREATE FUNCTION f_field_select(t onek) RETURNS int4 AS $$ select t.unique2; $$ LANGUAGE sql IMMUT..."
-== 398
+== 400
 -- truncate_limit: 100
 explain (verbose, costs off)
 select (t2.*).unique1, f_field_select(t2) from tenk1 t1
@@ -4629,14 +4649,14 @@ FUNCTION: name="f_field_select" function="f_field_select" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT (t2.*).unique1, f_field_select(t2) FROM tenk1 t1 LEFT JOIN on..."
-== 399
+== 401
 -- truncate_limit: 100
 drop function f_field_select(t onek)
 --
 FUNCTION: name="f_field_select" function="f_field_select" schema="" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP FUNCTION f_field_select(t onek)"
-== 400
+== 402
 -- truncate_limit: 100
 |--
 -- test extraction of restriction OR clauses from join OR clause
@@ -4654,7 +4674,7 @@ ALIAS: "b"="tenk1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR (a..."
-== 401
+== 403
 -- truncate_limit: 100
 explain (costs off)
 select * from tenk1 a join tenk1 b on
@@ -4667,35 +4687,35 @@ ALIAS: "b"="tenk1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR (a..."
-== 402
--- truncate_limit: 100
-explain (costs off)
-select * from tenk1 a join tenk1 b on
-  (a.unique1 = 1 and b.unique1 = 2) or
-  ((a.unique2 = 3 or a.unique2 = 7) and b.hundred = 4)
---
-TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
-TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
-ALIAS: "a"="tenk1"
-ALIAS: "b"="tenk1"
-STMT: ExplainStmt
-STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR ((..."
-== 403
--- truncate_limit: 100
-explain (costs off)
-select * from tenk1 a join tenk1 b on
-  (a.unique1 = 1 and b.unique1 = 2) or
-  ((a.unique2 = 3 or a.unique2 = 7) and b.hundred = 4)
---
-TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
-TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
-ALIAS: "a"="tenk1"
-ALIAS: "b"="tenk1"
-STMT: ExplainStmt
-STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR ((..."
 == 404
+-- truncate_limit: 100
+explain (costs off)
+select * from tenk1 a join tenk1 b on
+  (a.unique1 = 1 and b.unique1 = 2) or
+  ((a.unique2 = 3 or a.unique2 = 7) and b.hundred = 4)
+--
+TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
+TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
+ALIAS: "a"="tenk1"
+ALIAS: "b"="tenk1"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR ((..."
+== 405
+-- truncate_limit: 100
+explain (costs off)
+select * from tenk1 a join tenk1 b on
+  (a.unique1 = 1 and b.unique1 = 2) or
+  ((a.unique2 = 3 or a.unique2 = 7) and b.hundred = 4)
+--
+TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
+TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
+ALIAS: "a"="tenk1"
+ALIAS: "b"="tenk1"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON (a.unique1 = 1 AND b.unique1 = 2) OR ((..."
+== 406
 -- truncate_limit: 100
 explain (costs off)
 select * from tenk1 a join tenk1 b on
@@ -4709,7 +4729,7 @@ ALIAS: "b"="tenk1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a JOIN tenk1 b ON a.unique1 < 20 OR a.unique1 = 3 OR (a.u..."
-== 405
+== 407
 -- truncate_limit: 100
 |--
 -- test placement of movable quals in a parameterized join tree
@@ -4731,7 +4751,7 @@ FILTER: schema="" table="t1" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 t1 LEFT JOIN (tenk1 t2 JOIN tenk1 t3 ON t2.thousand = t3...."
-== 406
+== 408
 -- truncate_limit: 100
 explain (costs off)
 select * from tenk1 t1 left join
@@ -4749,7 +4769,7 @@ FILTER: schema="" table="t1" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 t1 LEFT JOIN (tenk1 t2 JOIN tenk1 t3 ON t2.thousand = t3...."
-== 407
+== 409
 -- truncate_limit: 100
 explain (costs off)
 select count(*) from
@@ -4768,7 +4788,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique2 LEFT JOIN ..."
-== 408
+== 410
 -- truncate_limit: 100
 select count(*) from
   tenk1 a join tenk1 b on a.unique1 = b.unique2
@@ -4785,7 +4805,7 @@ ALIAS: "c"="tenk1"
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique2 LEFT JOIN tenk1 c ON a.unique2 = b...."
-== 409
+== 411
 -- truncate_limit: 100
 explain (costs off)
 select b.unique1 from
@@ -4808,7 +4828,7 @@ ALIAS: "i2"="int4_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT b.unique1 FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique2 LEFT JOIN..."
-== 410
+== 412
 -- truncate_limit: 100
 select b.unique1 from
   tenk1 a join tenk1 b on a.unique1 = b.unique2
@@ -4829,7 +4849,7 @@ ALIAS: "i1"="int4_tbl"
 ALIAS: "i2"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique2 LEFT JOIN tenk1 c ON b.unique1 = 42..."
-== 411
+== 413
 -- truncate_limit: 100
 explain (costs off)
 select * from
@@ -4846,7 +4866,7 @@ FILTER: schema="" table="" column="fault"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT unique1, q1, COALESCE(unique1, -1) + q1 AS fault FROM i..."
-== 412
+== 414
 -- truncate_limit: 100
 select * from
 (
@@ -4861,7 +4881,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 FILTER: schema="" table="" column="fault"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ... FROM int8_tbl LEFT JOIN tenk1 ON q2 = unique2) ss WHERE ... ORDER BY fault"
-== 413
+== 415
 -- truncate_limit: 100
 explain (costs off)
 select * from
@@ -4873,7 +4893,7 @@ FUNCTION: name="unnest" function="unnest" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (VALUES (1, ARRAY[10, 20]), (2, ARRAY[20, 30])) v1(v1x, v1ys) L..."
-== 414
+== 416
 -- truncate_limit: 100
 select * from
 (values (1, array[10,20]), (2, array[20,30])) as v1(v1x,v1ys)
@@ -4883,7 +4903,7 @@ left join unnest(v1ys) as u1(u1y) on u1y = v2y
 FUNCTION: name="unnest" function="unnest" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (VALUES (...)) v1(v1x, v1ys) LEFT JOIN (VALUES (...)) v2(v2x, v2y) ON v2x = v1x LEF..."
-== 415
+== 417
 -- truncate_limit: 100
 |--
 -- test handling of potential equivalence clauses above outer joins
@@ -4905,7 +4925,7 @@ FILTER: schema="" table="" column="hundred"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT q1, unique2, thousand, hundred FROM int8_tbl a LEFT JOIN tenk1 b ON q1..."
-== 416
+== 418
 -- truncate_limit: 100
 select q1, unique2, thousand, hundred
   from int8_tbl a left join tenk1 b on q1 = unique2
@@ -4921,7 +4941,7 @@ FILTER: schema="" table="" column="q1"
 FILTER: schema="" table="" column="hundred"
 STMT: SelectStmt
 TRUNCATED: "SELECT q1, unique2, thousand, hundred FROM int8_tbl a LEFT JOIN tenk1 b ON q1 = unique2 WHERE ..."
-== 417
+== 419
 -- truncate_limit: 100
 explain (costs off)
 select f1, unique2, case when unique2 is null then f1 else 0 end
@@ -4937,7 +4957,7 @@ FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT f1, unique2, CASE WHEN unique2 IS NULL THEN f1 ELSE 0 END FROM int4_tb..."
-== 418
+== 420
 -- truncate_limit: 100
 select f1, unique2, case when unique2 is null then f1 else 0 end
   from int4_tbl a left join tenk1 b on f1 = unique2
@@ -4951,7 +4971,7 @@ FILTER: schema="" table="" column="unique2"
 FILTER: schema="" table="" column="f1"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM int4_tbl a LEFT JOIN tenk1 b ON f1 = unique2 WHERE ..."
-== 419
+== 421
 -- truncate_limit: 100
 |--
 -- another case with equivalence clauses above outer joins (bug #8591)
@@ -4974,7 +4994,7 @@ FILTER: schema="" table="a" column="twothousand"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a.unique1, b.unique1, c.unique1, COALESCE(b.twothousand, a.twothousand..."
-== 420
+== 422
 -- truncate_limit: 100
 select a.unique1, b.unique1, c.unique1, coalesce(b.twothousand, a.twothousand)
   from tenk1 a left join tenk1 b on b.thousand = a.unique1                        left join tenk1 c on c.unique2 = coalesce(b.twothousand, a.twothousand)
@@ -4991,7 +5011,7 @@ FILTER: schema="" table="b" column="twothousand"
 FILTER: schema="" table="a" column="twothousand"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM tenk1 a LEFT JOIN tenk1 b ON b.thousand = a.unique1 LEFT JOIN tenk1 c ON c.unique..."
-== 421
+== 423
 -- truncate_limit: 100
 -- related case
 
@@ -5010,7 +5030,7 @@ FILTER: schema="" table="t2" column="q2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN int8_tbl t2 ON t1.q2 = t2.q1, LATERAL (SE..."
-== 422
+== 424
 -- truncate_limit: 100
 select * from int8_tbl t1 left join int8_tbl t2 on t1.q2 = t2.q1,
   lateral (select * from int8_tbl t3 where t2.q1 = t2.q2) ss
@@ -5025,7 +5045,7 @@ FILTER: schema="" table="t2" column="q1"
 FILTER: schema="" table="t2" column="q2"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int8_tbl t1 LEFT JOIN int8_tbl t2 ON t1.q2 = t2.q1, LATERAL (SELECT * FROM int8_tbl..."
-== 423
+== 425
 -- truncate_limit: 100
 |--
 -- check handling of join aliases when flattening multiple levels of subquery
@@ -5052,7 +5072,7 @@ ALIAS: "i2"="tenk1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT foo1.join_key AS foo1_id, foo3.join_key AS foo3_id, bug_field..."
-== 424
+== 426
 -- truncate_limit: 100
 select foo1.join_key as foo1_id, foo3.join_key AS foo3_id, bug_field from
   (values (0),(1)) foo1(join_key)
@@ -5073,7 +5093,7 @@ ALIAS: "i1"="int4_tbl"
 ALIAS: "i2"="tenk1"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM (VALUES (...)) foo1(join_key) LEFT JOIN (SELECT ... FROM (SELECT ... FROM (SELECT..."
-== 425
+== 427
 -- truncate_limit: 100
 |--
 -- check handling of a variable-free join alias
@@ -5098,7 +5118,7 @@ ALIAS: "i2"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int4_tbl i0 LEFT JOIN ((SELECT *, 123 AS x FROM int4_t..."
-== 426
+== 428
 -- truncate_limit: 100
 select * from
 int4_tbl i0 left join
@@ -5118,7 +5138,7 @@ ALIAS: "i1"="int4_tbl"
 ALIAS: "i2"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int4_tbl i0 LEFT JOIN ((SELECT ... FROM int4_tbl i1) ss1 LEFT JOIN (SELECT ... FROM..."
-== 427
+== 429
 -- truncate_limit: 100
 |--
 -- test successful handling of nested outer joins with degenerate join quals
@@ -5149,7 +5169,7 @@ ALIAS: "t1"="text_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.* FROM text_tbl t1 LEFT JOIN ((SELECT *, '***'::text AS d1..."
-== 428
+== 430
 -- truncate_limit: 100
 select t1.* from
   text_tbl t1
@@ -5174,62 +5194,6 @@ ALIAS: "i8b2"="int8_tbl"
 ALIAS: "t1"="text_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM text_tbl t1 LEFT JOIN ((SELECT ... FROM int8_tbl i8b1) b1 LEFT JOIN (int8_tbl i8 ..."
-== 429
--- truncate_limit: 100
-explain (verbose, costs off)
-select t1.* from
-  text_tbl t1
-  left join (select *, '***'::text as d1 from int8_tbl i8b1) b1
-    left join int8_tbl i8
-      left join (select *, null::int as d2 from int8_tbl i8b2, int4_tbl i4b2) b2
-      on (i8.q1 = b2.q1)
-    on (b2.d2 = b1.q2)
-  on (t1.f1 = b1.d1)
-  left join int4_tbl i4
-  on (i8.q2 = i4.f1)
---
-TABLE: name="text_tbl" schema="" table="text_tbl" ctx=Select
-TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
-TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
-TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
-TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
-TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
-ALIAS: "i4"="int4_tbl"
-ALIAS: "i4b2"="int4_tbl"
-ALIAS: "i8"="int8_tbl"
-ALIAS: "i8b1"="int8_tbl"
-ALIAS: "i8b2"="int8_tbl"
-ALIAS: "t1"="text_tbl"
-STMT: ExplainStmt
-STMT: SelectStmt
-TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.* FROM text_tbl t1 LEFT JOIN ((SELECT *, '***'::text AS d1..."
-== 430
--- truncate_limit: 100
-select t1.* from
-  text_tbl t1
-  left join (select *, '***'::text as d1 from int8_tbl i8b1) b1
-    left join int8_tbl i8
-      left join (select *, null::int as d2 from int8_tbl i8b2, int4_tbl i4b2) b2
-      on (i8.q1 = b2.q1)
-    on (b2.d2 = b1.q2)
-  on (t1.f1 = b1.d1)
-  left join int4_tbl i4
-  on (i8.q2 = i4.f1)
---
-TABLE: name="text_tbl" schema="" table="text_tbl" ctx=Select
-TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
-TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
-TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
-TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
-TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
-ALIAS: "i4"="int4_tbl"
-ALIAS: "i4b2"="int4_tbl"
-ALIAS: "i8"="int8_tbl"
-ALIAS: "i8b1"="int8_tbl"
-ALIAS: "i8b2"="int8_tbl"
-ALIAS: "t1"="text_tbl"
-STMT: SelectStmt
-TRUNCATED: "SELECT ... FROM text_tbl t1 LEFT JOIN ((SELECT ... FROM int8_tbl i8b1) b1 LEFT JOIN (int8_tbl i8 ..."
 == 431
 -- truncate_limit: 100
 explain (verbose, costs off)
@@ -5237,8 +5201,7 @@ select t1.* from
   text_tbl t1
   left join (select *, '***'::text as d1 from int8_tbl i8b1) b1
     left join int8_tbl i8
-      left join (select *, null::int as d2 from int8_tbl i8b2, int4_tbl i4b2
-                 where q1 = f1) b2
+      left join (select *, null::int as d2 from int8_tbl i8b2, int4_tbl i4b2) b2
       on (i8.q1 = b2.q1)
     on (b2.d2 = b1.q2)
   on (t1.f1 = b1.d1)
@@ -5257,8 +5220,6 @@ ALIAS: "i8"="int8_tbl"
 ALIAS: "i8b1"="int8_tbl"
 ALIAS: "i8b2"="int8_tbl"
 ALIAS: "t1"="text_tbl"
-FILTER: schema="" table="" column="q1"
-FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.* FROM text_tbl t1 LEFT JOIN ((SELECT *, '***'::text AS d1..."
@@ -5268,6 +5229,65 @@ select t1.* from
   text_tbl t1
   left join (select *, '***'::text as d1 from int8_tbl i8b1) b1
     left join int8_tbl i8
+      left join (select *, null::int as d2 from int8_tbl i8b2, int4_tbl i4b2) b2
+      on (i8.q1 = b2.q1)
+    on (b2.d2 = b1.q2)
+  on (t1.f1 = b1.d1)
+  left join int4_tbl i4
+  on (i8.q2 = i4.f1)
+--
+TABLE: name="text_tbl" schema="" table="text_tbl" ctx=Select
+TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
+TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
+TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
+TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
+TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
+ALIAS: "i4"="int4_tbl"
+ALIAS: "i4b2"="int4_tbl"
+ALIAS: "i8"="int8_tbl"
+ALIAS: "i8b1"="int8_tbl"
+ALIAS: "i8b2"="int8_tbl"
+ALIAS: "t1"="text_tbl"
+STMT: SelectStmt
+TRUNCATED: "SELECT ... FROM text_tbl t1 LEFT JOIN ((SELECT ... FROM int8_tbl i8b1) b1 LEFT JOIN (int8_tbl i8 ..."
+== 433
+-- truncate_limit: 100
+explain (verbose, costs off)
+select t1.* from
+  text_tbl t1
+  left join (select *, '***'::text as d1 from int8_tbl i8b1) b1
+    left join int8_tbl i8
+      left join (select *, null::int as d2 from int8_tbl i8b2, int4_tbl i4b2
+                 where q1 = f1) b2
+      on (i8.q1 = b2.q1)
+    on (b2.d2 = b1.q2)
+  on (t1.f1 = b1.d1)
+  left join int4_tbl i4
+  on (i8.q2 = i4.f1)
+--
+TABLE: name="text_tbl" schema="" table="text_tbl" ctx=Select
+TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
+TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
+TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
+TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
+TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
+ALIAS: "i4"="int4_tbl"
+ALIAS: "i4b2"="int4_tbl"
+ALIAS: "i8"="int8_tbl"
+ALIAS: "i8b1"="int8_tbl"
+ALIAS: "i8b2"="int8_tbl"
+ALIAS: "t1"="text_tbl"
+FILTER: schema="" table="" column="q1"
+FILTER: schema="" table="" column="f1"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.* FROM text_tbl t1 LEFT JOIN ((SELECT *, '***'::text AS d1..."
+== 434
+-- truncate_limit: 100
+select t1.* from
+  text_tbl t1
+  left join (select *, '***'::text as d1 from int8_tbl i8b1) b1
+    left join int8_tbl i8
       left join (select *, null::int as d2 from int8_tbl i8b2, int4_tbl i4b2
                  where q1 = f1) b2
       on (i8.q1 = b2.q1)
@@ -5292,7 +5312,7 @@ FILTER: schema="" table="" column="q1"
 FILTER: schema="" table="" column="f1"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM text_tbl t1 LEFT JOIN ((SELECT ... FROM int8_tbl i8b1) b1 LEFT JOIN (int8_tbl i8 ..."
-== 433
+== 435
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from
@@ -5315,7 +5335,7 @@ ALIAS: "t2"="text_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM text_tbl t1 JOIN int8_tbl i8 ON i8.q2 = 456 RIGHT JOIN..."
-== 434
+== 436
 -- truncate_limit: 100
 select * from
   text_tbl t1
@@ -5336,7 +5356,7 @@ ALIAS: "t1"="text_tbl"
 ALIAS: "t2"="text_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM text_tbl t1 JOIN int8_tbl i8 ON i8.q2 = 456 RIGHT JOIN text_tbl t2 ON t1.f1 = 'doh!..."
-== 435
+== 437
 -- truncate_limit: 100
 -- check handling of a variable-free qual for a non-commutable outer join
 explain (costs off)
@@ -5356,7 +5376,7 @@ FILTER: schema="" table="c" column="relkind"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT nspname FROM (SELECT 1 AS x) ss1 LEFT JOIN (SELECT n.nspname, c.relnam..."
-== 436
+== 438
 -- truncate_limit: 100
 -- check handling of apparently-commutable outer joins with non-commutable
 -- joins between them
@@ -5378,7 +5398,7 @@ ALIAS: "i8"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM int4_tbl i4 LEFT JOIN int8_tbl i8 ON i4.f1 IS NOT NULL LEFT JOI..."
-== 437
+== 439
 -- truncate_limit: 100
 |--
 -- test for appropriate join order in the presence of lateral references
@@ -5403,7 +5423,7 @@ FILTER: schema="" table="ss" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM text_tbl t1 LEFT JOIN int8_tbl i8 ON i8.q2 = 123, LATE..."
-== 438
+== 440
 -- truncate_limit: 100
 select * from
   text_tbl t1
@@ -5422,7 +5442,7 @@ FILTER: schema="" table="t1" column="f1"
 FILTER: schema="" table="ss" column="f1"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM text_tbl t1 LEFT JOIN int8_tbl i8 ON i8.q2 = 123, LATERAL (SELECT ... FROM text_tbl..."
-== 439
+== 441
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from
@@ -5446,7 +5466,7 @@ FILTER: schema="" table="ss2" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM text_tbl t1 LEFT JOIN int8_tbl i8 ON i8.q2 = 123, LATE..."
-== 440
+== 442
 -- truncate_limit: 100
 select * from
   text_tbl t1
@@ -5468,7 +5488,7 @@ FILTER: schema="" table="t1" column="f1"
 FILTER: schema="" table="ss2" column="f1"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM text_tbl t1 LEFT JOIN int8_tbl i8 ON i8.q2 = 123, LATERAL (SELECT ... FROM text_tbl..."
-== 441
+== 443
 -- truncate_limit: 100
 explain (verbose, costs off)
 select 1 from
@@ -5494,7 +5514,7 @@ FILTER: schema="" table="ss1" column="c0"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM text_tbl tt1 JOIN text_tbl tt2 ON tt1.f1 = 'foo' LEFT ..."
-== 442
+== 444
 -- truncate_limit: 100
 select 1 from
   text_tbl as tt1
@@ -5518,7 +5538,7 @@ FILTER: schema="" table="tt1" column="f1"
 FILTER: schema="" table="ss1" column="c0"
 STMT: SelectStmt
 TRUNCATED: "SELECT 1 FROM text_tbl tt1 JOIN text_tbl tt2 ON tt1.f1 = 'foo' LEFT JOIN text_tbl tt3 ON tt3.f1 =..."
-== 443
+== 445
 -- truncate_limit: 100
 explain (verbose, costs off)
 select 1 from
@@ -5540,7 +5560,7 @@ ALIAS: "x2"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM int4_tbl i4 JOIN ((SELECT 42 AS n FROM int4_tbl x1 LEF..."
-== 444
+== 446
 -- truncate_limit: 100
 select 1 from
   int4_tbl as i4
@@ -5560,7 +5580,7 @@ ALIAS: "x1"="int4_tbl"
 ALIAS: "x2"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT 1 FROM int4_tbl i4 JOIN ((SELECT ... FROM int4_tbl x1 LEFT JOIN int8_tbl x2 ON f1 = q1) ss..."
-== 445
+== 447
 -- truncate_limit: 100
 |--
 -- check a case where we formerly generated invalid parameterized paths
@@ -5570,14 +5590,14 @@ begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 446
+== 448
 -- truncate_limit: 100
 create temp table t (a int unique)
 --
 TABLE: name="t" schema="" table="t" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE t (a int UNIQUE)"
-== 447
+== 449
 -- truncate_limit: 100
 explain (costs off)
 select 1 from t t1
@@ -5606,13 +5626,13 @@ FILTER: schema="" table="t5" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM t t1 JOIN LATERAL (SELECT t1.a FROM (SELECT 1) foo OFFSET 0) s1..."
-== 448
+== 450
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 449
+== 451
 -- truncate_limit: 100
 |--
 -- check a case in which a PlaceHolderVar forces join order
@@ -5642,7 +5662,7 @@ FILTER: schema="" table="ss1" column="c2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT ss2.* FROM int4_tbl i41 LEFT JOIN (int8_tbl i8 JOIN (SELECT i..."
-== 450
+== 452
 -- truncate_limit: 100
 select ss2.* from
   int4_tbl i41
@@ -5666,7 +5686,7 @@ ALIAS: "i8"="int8_tbl"
 FILTER: schema="" table="ss1" column="c2"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM int4_tbl i41 LEFT JOIN (int8_tbl i8 JOIN (SELECT ... FROM int4_tbl i42, int4_tbl ..."
-== 451
+== 453
 -- truncate_limit: 100
 |--
 -- test successful handling of full join underneath left join (bug #14105)
@@ -5684,7 +5704,7 @@ ALIAS: "a1"="tenk1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT 1 AS id) xx LEFT JOIN (tenk1 a1 FULL JOIN (SELECT 1 AS ..."
-== 452
+== 454
 -- truncate_limit: 100
 select * from
   (select 1 as id) as xx
@@ -5696,7 +5716,7 @@ TABLE: name="tenk1" schema="" table="tenk1" ctx=Select
 ALIAS: "a1"="tenk1"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ...) xx LEFT JOIN (tenk1 a1 FULL JOIN (SELECT ...) yy ON a1.unique1 = yy.id..."
-== 453
+== 455
 -- truncate_limit: 100
 |--
 -- test ability to push constants through outer join clauses
@@ -5713,7 +5733,7 @@ FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM int4_tbl a LEFT JOIN tenk1 b ON f1 = unique2 WHERE f1 = 0"
-== 454
+== 456
 -- truncate_limit: 100
 explain (costs off)
   select * from tenk1 a full join tenk1 b using(unique2) where unique2 = 42
@@ -5726,7 +5746,7 @@ FILTER: schema="" table="" column="unique2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM tenk1 a FULL JOIN tenk1 b USING (unique2) WHERE unique2 = 42"
-== 455
+== 457
 -- truncate_limit: 100
 |--
 -- test that quals attached to an outer join have correct semantics,
@@ -5738,13 +5758,13 @@ set enable_hashjoin to off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_hashjoin TO OFF"
-== 456
+== 458
 -- truncate_limit: 100
 set enable_nestloop to off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_nestloop TO OFF"
-== 457
+== 459
 -- truncate_limit: 100
 explain (verbose, costs off)
   select a.q2, b.q1
@@ -5759,7 +5779,7 @@ FILTER: schema="" table="b" column="q1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT a.q2, b.q1 FROM int8_tbl a LEFT JOIN int8_tbl b ON a.q2 = COA..."
-== 458
+== 460
 -- truncate_limit: 100
 select a.q2, b.q1
   from int8_tbl a left join int8_tbl b on a.q2 = coalesce(b.q1, 1)
@@ -5772,19 +5792,19 @@ ALIAS: "b"="int8_tbl"
 FILTER: schema="" table="b" column="q1"
 STMT: SelectStmt
 TRUNCATED: "SELECT a.q2, b.q1 FROM int8_tbl a LEFT JOIN int8_tbl b ON a.q2 = COALESCE(b.q1, 1) WHERE ..."
-== 459
+== 461
 -- truncate_limit: 100
 reset enable_hashjoin
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_hashjoin"
-== 460
+== 462
 -- truncate_limit: 100
 reset enable_nestloop
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_nestloop"
-== 461
+== 463
 -- truncate_limit: 100
 |--
 -- test join strength reduction with a SubPlan providing the proof
@@ -5810,7 +5830,7 @@ FILTER: schema="" table="b" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a.unique1, b.unique2 FROM onek a LEFT JOIN onek b ON a.unique1 = b.uni..."
-== 462
+== 464
 -- truncate_limit: 100
 select a.unique1, b.unique2
   from onek a left join onek b on a.unique1 = b.unique2
@@ -5830,7 +5850,7 @@ FILTER: schema="" table="c" column="q1"
 FILTER: schema="" table="b" column="unique1"
 STMT: SelectStmt
 TRUNCATED: "SELECT a.unique1, b.unique2 FROM onek a LEFT JOIN onek b ON a.unique1 = b.unique2 WHERE ..."
-== 463
+== 465
 -- truncate_limit: 100
 |--
 -- test full-join strength reduction
@@ -5849,7 +5869,7 @@ FILTER: schema="" table="a" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a.unique1, b.unique2 FROM onek a FULL JOIN onek b ON a.unique1 = b.uni..."
-== 464
+== 466
 -- truncate_limit: 100
 select a.unique1, b.unique2
   from onek a full join onek b on a.unique1 = b.unique2
@@ -5862,7 +5882,7 @@ ALIAS: "b"="onek"
 FILTER: schema="" table="a" column="unique1"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM onek a FULL JOIN onek b ON a.unique1 = b.unique2 WHERE a.unique1 = 42"
-== 465
+== 467
 -- truncate_limit: 100
 explain (costs off)
 select a.unique1, b.unique2
@@ -5877,7 +5897,7 @@ FILTER: schema="" table="b" column="unique2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a.unique1, b.unique2 FROM onek a FULL JOIN onek b ON a.unique1 = b.uni..."
-== 466
+== 468
 -- truncate_limit: 100
 select a.unique1, b.unique2
   from onek a full join onek b on a.unique1 = b.unique2
@@ -5890,7 +5910,7 @@ ALIAS: "b"="onek"
 FILTER: schema="" table="b" column="unique2"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM onek a FULL JOIN onek b ON a.unique1 = b.unique2 WHERE b.unique2 = 43"
-== 467
+== 469
 -- truncate_limit: 100
 explain (costs off)
 select a.unique1, b.unique2
@@ -5906,7 +5926,7 @@ FILTER: schema="" table="b" column="unique2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a.unique1, b.unique2 FROM onek a FULL JOIN onek b ON a.unique1 = b.uni..."
-== 468
+== 470
 -- truncate_limit: 100
 select a.unique1, b.unique2
   from onek a full join onek b on a.unique1 = b.unique2
@@ -5920,7 +5940,7 @@ FILTER: schema="" table="a" column="unique1"
 FILTER: schema="" table="b" column="unique2"
 STMT: SelectStmt
 TRUNCATED: "SELECT a.unique1, b.unique2 FROM onek a FULL JOIN onek b ON a.unique1 = b.unique2 WHERE ..."
-== 469
+== 471
 -- truncate_limit: 100
 |--
 -- test result-RTE removal underneath a full join
@@ -5940,7 +5960,7 @@ ALIAS: "i82"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT * FROM int8_tbl i81 JOIN (VALUES (123, 2)) v(v1, v2) ON..."
-== 470
+== 472
 -- truncate_limit: 100
 select * from
   (select * from int8_tbl i81 join (values(123,2)) v(v1,v2) on q2=v1) ss1
@@ -5954,7 +5974,7 @@ ALIAS: "i81"="int8_tbl"
 ALIAS: "i82"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT * FROM int8_tbl i81 JOIN (VALUES (...)) v(v1, v2) ON q2 = v1) ss1 FULL JOIN..."
-== 471
+== 473
 -- truncate_limit: 100
 |--
 -- test join removal
@@ -5964,42 +5984,42 @@ begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 472
+== 474
 -- truncate_limit: 100
 CREATE TEMP TABLE a (id int PRIMARY KEY, b_id int)
 --
 TABLE: name="a" schema="" table="a" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE a (id int PRIMARY KEY, b_id int)"
-== 473
+== 475
 -- truncate_limit: 100
 CREATE TEMP TABLE b (id int PRIMARY KEY, c_id int)
 --
 TABLE: name="b" schema="" table="b" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE b (id int PRIMARY KEY, c_id int)"
-== 474
+== 476
 -- truncate_limit: 100
 CREATE TEMP TABLE c (id int PRIMARY KEY)
 --
 TABLE: name="c" schema="" table="c" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE c (id int PRIMARY KEY)"
-== 475
+== 477
 -- truncate_limit: 100
 CREATE TEMP TABLE d (a int, b int)
 --
 TABLE: name="d" schema="" table="d" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE d (a int, b int)"
-== 476
+== 478
 -- truncate_limit: 100
 CREATE TEMP TABLE e (id1 int, id2 int, PRIMARY KEY(id1, id2))
 --
 TABLE: name="e" schema="" table="e" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE e (id1 int, id2 int, PRIMARY KEY (id1, id2))"
-== 477
+== 479
 -- truncate_limit: 100
 INSERT INTO a VALUES (0, 0), (1, NULL)
 --
@@ -6007,7 +6027,7 @@ TABLE: name="a" schema="" table="a" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO a VALUES (0, 0), (1, NULL)"
-== 478
+== 480
 -- truncate_limit: 100
 INSERT INTO b VALUES (0, 0), (1, NULL)
 --
@@ -6015,7 +6035,7 @@ TABLE: name="b" schema="" table="b" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO b VALUES (0, 0), (1, NULL)"
-== 479
+== 481
 -- truncate_limit: 100
 INSERT INTO c VALUES (0), (1)
 --
@@ -6023,7 +6043,7 @@ TABLE: name="c" schema="" table="c" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO c VALUES (0), (1)"
-== 480
+== 482
 -- truncate_limit: 100
 INSERT INTO d VALUES (1,3), (2,2), (3,1)
 --
@@ -6031,7 +6051,7 @@ TABLE: name="d" schema="" table="d" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO d VALUES (1, 3), (2, 2), (3, 1)"
-== 481
+== 483
 -- truncate_limit: 100
 INSERT INTO e VALUES (0,0), (2,2), (3,1)
 --
@@ -6039,7 +6059,7 @@ TABLE: name="e" schema="" table="e" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO e VALUES (0, 0), (2, 2), (3, 1)"
-== 482
+== 484
 -- truncate_limit: 100
 -- all these cases should be optimizable into a simple seqscan
 explain (costs off) SELECT a.* FROM a LEFT JOIN b ON a.b_id = b.id
@@ -6049,7 +6069,7 @@ TABLE: name="b" schema="" table="b" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a.* FROM a LEFT JOIN b ON a.b_id = b.id"
-== 483
+== 485
 -- truncate_limit: 100
 explain (costs off) SELECT b.* FROM b LEFT JOIN c ON b.c_id = c.id
 --
@@ -6058,7 +6078,7 @@ TABLE: name="c" schema="" table="c" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT b.* FROM b LEFT JOIN c ON b.c_id = c.id"
-== 484
+== 486
 -- truncate_limit: 100
 explain (costs off)
   SELECT a.* FROM a LEFT JOIN (b left join c on b.c_id = c.id)
@@ -6070,7 +6090,7 @@ TABLE: name="c" schema="" table="c" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a.* FROM a LEFT JOIN (b LEFT JOIN c ON b.c_id = c.id) ON a.b_id = b.id"
-== 485
+== 487
 -- truncate_limit: 100
 explain (costs off)
   SELECT a.* FROM a LEFT JOIN b ON a.id = b.id
@@ -6082,7 +6102,7 @@ TABLE: name="e" schema="" table="e" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a.* FROM a LEFT JOIN b ON a.id = b.id LEFT JOIN e ON e.id1 = a.b_id AN..."
-== 486
+== 488
 -- truncate_limit: 100
 -- check optimization of outer join within another special join
 explain (costs off)
@@ -6097,7 +6117,7 @@ FILTER: schema="" table="" column="id"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT id FROM a WHERE id IN (SELECT b.id FROM b LEFT JOIN c ON b.id = c.id)"
-== 487
+== 489
 -- truncate_limit: 100
 -- check optimization with oddly-nested outer joins
 explain (costs off)
@@ -6118,7 +6138,7 @@ ALIAS: "a4"="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a1.id FROM a a1 LEFT JOIN a a2 ON true LEFT JOIN (a a3 LEFT JOIN a a4 ..."
-== 488
+== 490
 -- truncate_limit: 100
 explain (costs off)
 select a1.id from
@@ -6138,7 +6158,7 @@ ALIAS: "a4"="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a1.id FROM a a1 LEFT JOIN a a2 ON a1.id = a2.id LEFT JOIN (a a3 LEFT J..."
-== 489
+== 491
 -- truncate_limit: 100
 explain (costs off)
 select 1 from a t1
@@ -6157,7 +6177,7 @@ ALIAS: "t4"="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM a t1 LEFT JOIN a t2 ON true JOIN a t3 ON true LEFT JOIN a t4 ON..."
-== 490
+== 492
 -- truncate_limit: 100
 -- another example (bug #17781)
 explain (costs off)
@@ -6190,7 +6210,7 @@ ALIAS: "t7"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ss1.f1 FROM int4_tbl t1 LEFT JOIN (int4_tbl t2 RIGHT JOIN int4_tbl t3 ..."
-== 491
+== 493
 -- truncate_limit: 100
 -- variant with Var rather than PHV coming from t6
 explain (costs off)
@@ -6223,7 +6243,7 @@ ALIAS: "t7"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ss1.f1 FROM int4_tbl t1 LEFT JOIN (int4_tbl t2 RIGHT JOIN int4_tbl t3 ..."
-== 492
+== 494
 -- truncate_limit: 100
 -- per further discussion of bug #17781
 explain (costs off)
@@ -6240,7 +6260,7 @@ ALIAS: "i8"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT ss1.x FROM (SELECT f1 / 2 AS x FROM int4_tbl i4 LEFT JOIN a ON a.id = ..."
-== 493
+== 495
 -- truncate_limit: 100
 -- this is to add a Result node
 
@@ -6264,7 +6284,7 @@ ALIAS: "t4"="onek"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 LEFT JOIN onek t3 ON t2.q1 >..."
-== 494
+== 496
 -- truncate_limit: 100
 -- bug #19460: we need to clean up RestrictInfos more than we had been doing
 explain (costs off)
@@ -6283,7 +6303,7 @@ FILTER: schema="" table="a" column="id"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT 1::int AS id) lhs FULL JOIN (SELECT dummy_source.id FRO..."
-== 495
+== 497
 -- truncate_limit: 100
 explain (costs off)
 select * from
@@ -6300,7 +6320,7 @@ TABLE: name="a" schema="" table="a" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT 1::int AS id) lhs FULL JOIN (SELECT dummy_source.id FRO..."
-== 496
+== 498
 -- truncate_limit: 100
 -- More tests of correct placement of pseudoconstant quals
 
@@ -6322,7 +6342,7 @@ ALIAS: "t4"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN int8_tbl t3 ON false LE..."
-== 497
+== 499
 -- truncate_limit: 100
 -- deduce constant-false from an EquivalenceClass
 explain (costs off)
@@ -6341,8 +6361,8 @@ ALIAS: "t3"="int8_tbl"
 ALIAS: "t4"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN int8_tbl t3 ON (t2.q1 -..."
-== 498
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN int8_tbl t3 ON t2.q1 - ..."
+== 500
 -- truncate_limit: 100
 -- pseudoconstant based on an outer-level Param
 explain (costs off)
@@ -6366,7 +6386,7 @@ ALIAS: "x0"="int4_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT EXISTS (SELECT * FROM int8_tbl t1 LEFT JOIN (int8_tbl t2 JOIN int8_tbl..."
-== 499
+== 501
 -- truncate_limit: 100
 -- check that join removal works for a left join when joining a subquery
 -- that is guaranteed to be unique by its GROUP BY clause
@@ -6379,7 +6399,7 @@ TABLE: name="b" schema="" table="b" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT d.* FROM d LEFT JOIN (SELECT * FROM b GROUP BY b.id, b.c_id) s ON d.a ..."
-== 500
+== 502
 -- truncate_limit: 100
 -- similarly, but keying off a DISTINCT clause
 explain (costs off)
@@ -6391,7 +6411,7 @@ TABLE: name="b" schema="" table="b" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT d.* FROM d LEFT JOIN (SELECT DISTINCT * FROM b) s ON d.a = s.id AND d...."
-== 501
+== 503
 -- truncate_limit: 100
 -- join removal is not possible when the GROUP BY contains a column that is
 -- not in the join condition.  (Note: as of 9.6, we notice that b.id is a
@@ -6406,7 +6426,7 @@ TABLE: name="b" schema="" table="b" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT d.* FROM d LEFT JOIN (SELECT * FROM b GROUP BY b.id, b.c_id) s ON d.a ..."
-== 502
+== 504
 -- truncate_limit: 100
 -- similarly, but keying off a DISTINCT clause
 explain (costs off)
@@ -6418,7 +6438,7 @@ TABLE: name="b" schema="" table="b" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT d.* FROM d LEFT JOIN (SELECT DISTINCT * FROM b) s ON d.a = s.id"
-== 503
+== 505
 -- truncate_limit: 100
 -- join removal is not possible here
 explain (costs off)
@@ -6434,7 +6454,7 @@ ALIAS: "t3"="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM a t1 LEFT JOIN (a t2 LEFT JOIN a t3 ON t2.id = 1) ON t2.id = 1"
-== 504
+== 506
 -- truncate_limit: 100
 -- check join removal works when uniqueness of the join condition is enforced
 -- by a UNION
@@ -6448,7 +6468,7 @@ TABLE: name="b" schema="" table="b" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT d.* FROM d LEFT JOIN (SELECT id FROM a UNION SELECT id FROM b) s ON d...."
-== 505
+== 507
 -- truncate_limit: 100
 -- check join removal with a cross-type comparison operator
 explain (costs off)
@@ -6461,7 +6481,7 @@ ALIAS: "i8"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT i8.* FROM int8_tbl i8 LEFT JOIN (SELECT f1 FROM int4_tbl GROUP BY f1) ..."
-== 506
+== 508
 -- truncate_limit: 100
 -- check join removal with lateral references
 explain (costs off)
@@ -6476,7 +6496,7 @@ FILTER: schema="" table="gs" column="i"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM (SELECT a.id FROM a LEFT JOIN b ON a.b_id = b.id) q, LATERAL ge..."
-== 507
+== 509
 -- truncate_limit: 100
 -- check join removal within RHS of an outer join
 explain (costs off)
@@ -6491,7 +6511,7 @@ TABLE: name="b" schema="" table="b" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT c.id, ss.a FROM c LEFT JOIN (SELECT d.a FROM onerow, d LEFT JOIN b ON ..."
-== 508
+== 510
 -- truncate_limit: 100
 -- check the case when the placeholder relates to an outer join and its
 -- inner in the press field but actually uses only the outer side of the join
@@ -6513,21 +6533,21 @@ ALIAS: "t2"="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT q.val FROM b LEFT JOIN (SELECT q1.z IS NOT NULL AS val FROM b LEFT JOI..."
-== 509
+== 511
 -- truncate_limit: 100
 CREATE TEMP TABLE parted_b (id int PRIMARY KEY) partition by range(id)
 --
 TABLE: name="parted_b" schema="" table="parted_b" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE parted_b (id int PRIMARY KEY) PARTITION BY RANGE (id)"
-== 510
+== 512
 -- truncate_limit: 100
 CREATE TEMP TABLE parted_b1 partition of parted_b for values from (0) to (10)
 --
 TABLE: name="parted_b1" schema="" table="parted_b1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE parted_b1 PARTITION OF parted_b FOR VALUES FROM (0) TO (10)"
-== 511
+== 513
 -- truncate_limit: 100
 -- test join removals on a partitioned table
 explain (costs off)
@@ -6539,27 +6559,78 @@ ALIAS: "pb"="parted_b"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a.* FROM a LEFT JOIN parted_b pb ON a.b_id = pb.id"
-== 512
+== 514
+-- truncate_limit: 100
+-- test that clauses that still embed PHVs are not referencing the removed
+-- relation when rebuilt for a partition of the kept relation
+explain (costs off)
+select 1 from (select t1.id from parted_b t1 left join parted_b t2 on t1.id = t2.id) s
+where s.id = 1 group by ()
+--
+TABLE: name="parted_b" schema="" table="parted_b" ctx=Select
+TABLE: name="parted_b" schema="" table="parted_b" ctx=Select
+ALIAS: "t1"="parted_b"
+ALIAS: "t2"="parted_b"
+FILTER: schema="" table="s" column="id"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM (SELECT t1.id FROM parted_b t1 LEFT JOIN parted_b t2 ON t1.id =..."
+== 515
+-- truncate_limit: 100
+explain (costs off)
+select 1 from parted_b t1
+  join (select t2.id from parted_b t2 left join parted_b t3 on t2.id = t3.id) s
+  on t1.id = s.id
+group by ()
+--
+TABLE: name="parted_b" schema="" table="parted_b" ctx=Select
+TABLE: name="parted_b" schema="" table="parted_b" ctx=Select
+TABLE: name="parted_b" schema="" table="parted_b" ctx=Select
+ALIAS: "t1"="parted_b"
+ALIAS: "t2"="parted_b"
+ALIAS: "t3"="parted_b"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM parted_b t1 JOIN (SELECT t2.id FROM parted_b t2 LEFT JOIN parte..."
+== 516
+-- truncate_limit: 100
+-- likewise for a PHV embedded in an OR join clause
+explain (costs off)
+select 1 from parted_b t1
+  join (select t2.id from parted_b t2 left join parted_b t3 on t2.id = t3.id) s
+  on (t1.id = 1 and s.id = 2) or (t1.id = 3 and s.id = 4)
+group by ()
+--
+TABLE: name="parted_b" schema="" table="parted_b" ctx=Select
+TABLE: name="parted_b" schema="" table="parted_b" ctx=Select
+TABLE: name="parted_b" schema="" table="parted_b" ctx=Select
+ALIAS: "t1"="parted_b"
+ALIAS: "t2"="parted_b"
+ALIAS: "t3"="parted_b"
+STMT: ExplainStmt
+STMT: SelectStmt
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM parted_b t1 JOIN (SELECT t2.id FROM parted_b t2 LEFT JOIN parte..."
+== 517
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 513
+== 518
 -- truncate_limit: 100
 create temp table parent (k int primary key, pd int)
 --
 TABLE: name="parent" schema="" table="parent" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE parent (k int PRIMARY KEY, pd int)"
-== 514
+== 519
 -- truncate_limit: 100
 create temp table child (k int unique, cd int)
 --
 TABLE: name="child" schema="" table="child" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE child (k int UNIQUE, cd int)"
-== 515
+== 520
 -- truncate_limit: 100
 insert into parent values (1, 10), (2, 20), (3, 30)
 --
@@ -6567,7 +6638,7 @@ TABLE: name="parent" schema="" table="parent" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO parent VALUES (1, 10), (2, 20), (3, 30)"
-== 516
+== 521
 -- truncate_limit: 100
 insert into child values (1, 100), (4, 400)
 --
@@ -6575,7 +6646,7 @@ TABLE: name="child" schema="" table="child" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO child VALUES (1, 100), (4, 400)"
-== 517
+== 522
 -- truncate_limit: 100
 -- this case is optimizable
 select p.* from parent p left join child c on (p.k = c.k)
@@ -6586,7 +6657,7 @@ ALIAS: "c"="child"
 ALIAS: "p"="parent"
 STMT: SelectStmt
 TRUNCATED: "SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k"
-== 518
+== 523
 -- truncate_limit: 100
 explain (costs off)
   select p.* from parent p left join child c on (p.k = c.k)
@@ -6598,7 +6669,7 @@ ALIAS: "p"="parent"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k"
-== 519
+== 524
 -- truncate_limit: 100
 -- this case is not
 select p.*, linked from parent p
@@ -6611,7 +6682,7 @@ ALIAS: "c"="child"
 ALIAS: "p"="parent"
 STMT: SelectStmt
 TRUNCATED: "SELECT p.*, linked FROM parent p LEFT JOIN (SELECT ... FROM child c) ss ON p.k = ss.k"
-== 520
+== 525
 -- truncate_limit: 100
 explain (costs off)
   select p.*, linked from parent p
@@ -6625,7 +6696,7 @@ ALIAS: "p"="parent"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT p.*, linked FROM parent p LEFT JOIN (SELECT c.*, true AS linked FROM c..."
-== 521
+== 526
 -- truncate_limit: 100
 -- check for a 9.0rc1 bug: join removal breaks pseudoconstant qual handling
 select p.* from
@@ -6640,7 +6711,7 @@ FILTER: schema="" table="p" column="k"
 FILTER: schema="" table="p" column="k"
 STMT: SelectStmt
 TRUNCATED: "SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k WHERE p.k = 1 AND p.k = 2"
-== 522
+== 527
 -- truncate_limit: 100
 explain (costs off)
 select p.* from
@@ -6656,7 +6727,7 @@ FILTER: schema="" table="p" column="k"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k WHERE p.k = 1 AND p.k..."
-== 523
+== 528
 -- truncate_limit: 100
 select p.* from
   (parent p left join child c on (p.k = c.k)) join parent x on p.k = x.k
@@ -6672,7 +6743,7 @@ FILTER: schema="" table="p" column="k"
 FILTER: schema="" table="p" column="k"
 STMT: SelectStmt
 TRUNCATED: "SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k JOIN parent x ON p.k = x.k WHERE ..."
-== 524
+== 529
 -- truncate_limit: 100
 explain (costs off)
 select p.* from
@@ -6690,28 +6761,28 @@ FILTER: schema="" table="p" column="k"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT p.* FROM parent p LEFT JOIN child c ON p.k = c.k JOIN parent x ON p.k ..."
-== 525
+== 530
 -- truncate_limit: 100
 -- bug 5255: this is not optimizable by join removal
 begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 526
+== 531
 -- truncate_limit: 100
 CREATE TEMP TABLE a (id int PRIMARY KEY)
 --
 TABLE: name="a" schema="" table="a" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE a (id int PRIMARY KEY)"
-== 527
+== 532
 -- truncate_limit: 100
 CREATE TEMP TABLE b (id int PRIMARY KEY, a_id int)
 --
 TABLE: name="b" schema="" table="b" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE b (id int PRIMARY KEY, a_id int)"
-== 528
+== 533
 -- truncate_limit: 100
 INSERT INTO a VALUES (0), (1)
 --
@@ -6719,7 +6790,7 @@ TABLE: name="a" schema="" table="a" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO a VALUES (0), (1)"
-== 529
+== 534
 -- truncate_limit: 100
 INSERT INTO b VALUES (0, 0), (1, NULL)
 --
@@ -6727,7 +6798,7 @@ TABLE: name="b" schema="" table="b" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO b VALUES (0, 0), (1, NULL)"
-== 530
+== 535
 -- truncate_limit: 100
 SELECT * FROM b LEFT JOIN a ON (b.a_id = a.id) WHERE (a.id IS NULL OR a.id > 0)
 --
@@ -6737,7 +6808,7 @@ FILTER: schema="" table="a" column="id"
 FILTER: schema="" table="a" column="id"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM b LEFT JOIN a ON b.a_id = a.id WHERE a.id IS NULL OR a.id > 0"
-== 531
+== 536
 -- truncate_limit: 100
 SELECT b.* FROM b LEFT JOIN a ON (b.a_id = a.id) WHERE (a.id IS NULL OR a.id > 0)
 --
@@ -6747,27 +6818,27 @@ FILTER: schema="" table="a" column="id"
 FILTER: schema="" table="a" column="id"
 STMT: SelectStmt
 TRUNCATED: "SELECT b.* FROM b LEFT JOIN a ON b.a_id = a.id WHERE a.id IS NULL OR a.id > 0"
-== 532
+== 537
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 533
+== 538
 -- truncate_limit: 100
 -- another join removal bug: this is not optimizable, either
 begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 534
+== 539
 -- truncate_limit: 100
 create temp table innertab (id int8 primary key, dat1 int8)
 --
 TABLE: name="innertab" schema="" table="innertab" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE innertab (id int8 PRIMARY KEY, dat1 int8)"
-== 535
+== 540
 -- truncate_limit: 100
 insert into innertab values(123, 42)
 --
@@ -6775,7 +6846,7 @@ TABLE: name="innertab" schema="" table="innertab" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO innertab VALUES (123, 42)"
-== 536
+== 541
 -- truncate_limit: 100
 SELECT * FROM
     (SELECT 1 AS x) ss1
@@ -6788,7 +6859,7 @@ TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 TABLE: name="innertab" schema="" table="innertab" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ...) ss1 LEFT JOIN (SELECT ... FROM int8_tbl LEFT JOIN innertab ON q2 = id)..."
-== 537
+== 542
 -- truncate_limit: 100
 -- join removal bug #17769: can't remove if there's a pushed-down reference
 EXPLAIN (COSTS OFF)
@@ -6804,7 +6875,7 @@ FILTER: schema="" table="" column="q1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT q2 FROM (SELECT * FROM int8_tbl LEFT JOIN innertab ON q2 = id) ss WHER..."
-== 538
+== 543
 -- truncate_limit: 100
 -- join removal bug #17773: otherwise-removable PHV appears in a qual condition
 EXPLAIN (VERBOSE, COSTS OFF)
@@ -6822,7 +6893,7 @@ FILTER: schema="" table="" column="x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT q2 FROM (SELECT q2, 'constant'::text AS x FROM int8_tbl LEFT ..."
-== 539
+== 544
 -- truncate_limit: 100
 -- join removal bug #17786: check that OR conditions are cleaned up
 EXPLAIN (COSTS OFF)
@@ -6839,27 +6910,27 @@ TABLE: name="innertab" schema="" table="innertab" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT f1, x FROM int4_tbl JOIN ((SELECT 42 AS x FROM int8_tbl LEFT JOIN inne..."
-== 540
+== 545
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 541
+== 546
 -- truncate_limit: 100
 -- another join removal bug: we must clean up correctly when removing a PHV
 begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 542
+== 547
 -- truncate_limit: 100
 create temp table uniquetbl (f1 text unique)
 --
 TABLE: name="uniquetbl" schema="" table="uniquetbl" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE uniquetbl (f1 text UNIQUE)"
-== 543
+== 548
 -- truncate_limit: 100
 explain (costs off)
 select t1.* from
@@ -6877,7 +6948,7 @@ ALIAS: "t3"="uniquetbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT t1.* FROM uniquetbl t1 LEFT JOIN (SELECT *, '***'::text AS d1 FROM uni..."
-== 544
+== 549
 -- truncate_limit: 100
 explain (costs off)
 select t0.*
@@ -6905,7 +6976,7 @@ FILTER: schema="" table="ss" column="case1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT t0.* FROM text_tbl t0 LEFT JOIN (SELECT CASE t1.ten WHEN 0 THEN 'doh!'..."
-== 545
+== 550
 -- truncate_limit: 100
 select t0.*
 from
@@ -6931,27 +7002,27 @@ FILTER: schema="" table="ss" column="stringu2"
 FILTER: schema="" table="ss" column="case1"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM text_tbl t0 LEFT JOIN (SELECT ... FROM tenk1 t1 JOIN int4_tbl i4 ON i4.f1 = t1.un..."
-== 546
+== 551
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 547
+== 552
 -- truncate_limit: 100
 -- another join removal bug: we must clean up EquivalenceClasses too
 begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 548
+== 553
 -- truncate_limit: 100
 create temp table t (a int unique)
 --
 TABLE: name="t" schema="" table="t" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE t (a int UNIQUE)"
-== 549
+== 554
 -- truncate_limit: 100
 insert into t values (1)
 --
@@ -6959,7 +7030,7 @@ TABLE: name="t" schema="" table="t" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO t VALUES (1)"
-== 550
+== 555
 -- truncate_limit: 100
 explain (costs off)
 select 1
@@ -6980,7 +7051,7 @@ FILTER: schema="" table="s" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM t t1 LEFT JOIN (SELECT 2 AS c FROM t t2 LEFT JOIN t t3 ON t2.a ..."
-== 551
+== 556
 -- truncate_limit: 100
 select 1
 from t t1
@@ -6999,13 +7070,13 @@ FILTER: schema="" table="t1" column="a"
 FILTER: schema="" table="s" column="c"
 STMT: SelectStmt
 TRUNCATED: "SELECT 1 FROM t t1 LEFT JOIN (SELECT ... FROM t t2 LEFT JOIN t t3 ON t2.a = t3.a) s ON true WHERE..."
-== 552
+== 557
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 553
+== 558
 -- truncate_limit: 100
 -- check handling of semijoins after join removal: we must suppress
 -- unique-ification of known-constant values
@@ -7013,14 +7084,14 @@ begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 554
+== 559
 -- truncate_limit: 100
 create temp table t (a int unique, b int)
 --
 TABLE: name="t" schema="" table="t" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE t (a int UNIQUE, b int)"
-== 555
+== 560
 -- truncate_limit: 100
 insert into t values (1, 2)
 --
@@ -7028,7 +7099,7 @@ TABLE: name="t" schema="" table="t" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO t VALUES (1, 2)"
-== 556
+== 561
 -- truncate_limit: 100
 explain (verbose, costs off)
 select t1.a from t t1
@@ -7059,7 +7130,7 @@ FILTER: schema="" table="t4" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.a FROM t t1 LEFT JOIN t t2 ON t1.a = t2.a JOIN t t3 ON tru..."
-== 557
+== 562
 -- truncate_limit: 100
 select t1.a from t t1
   left join t t2 on t1.a = t2.a
@@ -7088,13 +7159,13 @@ FILTER: schema="" table="t5" column="a"
 FILTER: schema="" table="t4" column="a"
 STMT: SelectStmt
 TRUNCATED: "SELECT t1.a FROM t t1 LEFT JOIN t t2 ON t1.a = t2.a JOIN t t3 ON true WHERE ..."
-== 558
+== 563
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 559
+== 564
 -- truncate_limit: 100
 -- check handling of semijoins if all RHS columns are equated to constants: we
 -- should suppress unique-ification in this case.
@@ -7102,14 +7173,14 @@ begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 560
+== 565
 -- truncate_limit: 100
 create temp table t (a int, b int)
 --
 TABLE: name="t" schema="" table="t" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE t (a int, b int)"
-== 561
+== 566
 -- truncate_limit: 100
 insert into t values (1, 2)
 --
@@ -7117,7 +7188,7 @@ TABLE: name="t" schema="" table="t" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO t VALUES (1, 2)"
-== 562
+== 567
 -- truncate_limit: 100
 explain (costs off)
 select * from t t1, t t2 where exists
@@ -7138,7 +7209,7 @@ FILTER: schema="" table="t3" column="b"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM t t1, t t2 WHERE EXISTS (SELECT 1 FROM t t3 WHERE t1.a = t3.a A..."
-== 563
+== 568
 -- truncate_limit: 100
 select * from t t1, t t2 where exists
   (select 1 from t t3 where t1.a = t3.a and t2.b = t3.b and t3.a = 1 and t3.b = 2)
@@ -7157,13 +7228,13 @@ FILTER: schema="" table="t3" column="a"
 FILTER: schema="" table="t3" column="b"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM t t1, t t2 WHERE EXISTS (SELECT 1 FROM t t3 WHERE ...)"
-== 564
+== 569
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 565
+== 570
 -- truncate_limit: 100
 -- check handling of semijoin unique-ification for child relations if all RHS
 -- columns are equated to constants.
@@ -7171,28 +7242,28 @@ begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 566
+== 571
 -- truncate_limit: 100
 create temp table p (a int, b int) partition by range (a)
 --
 TABLE: name="p" schema="" table="p" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE p (a int, b int) PARTITION BY RANGE (a)"
-== 567
+== 572
 -- truncate_limit: 100
 create temp table p1 partition of p for values from (0) to (10)
 --
 TABLE: name="p1" schema="" table="p1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (10)"
-== 568
+== 573
 -- truncate_limit: 100
 create temp table p2 partition of p for values from (10) to (20)
 --
 TABLE: name="p2" schema="" table="p2" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE p2 PARTITION OF p FOR VALUES FROM (10) TO (20)"
-== 569
+== 574
 -- truncate_limit: 100
 insert into p values (1, 2)
 --
@@ -7200,7 +7271,7 @@ TABLE: name="p" schema="" table="p" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO p VALUES (1, 2)"
-== 570
+== 575
 -- truncate_limit: 100
 insert into p values (10, 20)
 --
@@ -7208,13 +7279,13 @@ TABLE: name="p" schema="" table="p" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO p VALUES (10, 20)"
-== 571
+== 576
 -- truncate_limit: 100
 set enable_partitionwise_join to on
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_partitionwise_join TO ON"
-== 572
+== 577
 -- truncate_limit: 100
 explain (costs off)
 select * from p t1 where exists
@@ -7230,7 +7301,7 @@ FILTER: schema="" table="t1" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM p t1 WHERE EXISTS (SELECT 1 FROM p t2 WHERE t1.a = t2.a AND t1...."
-== 573
+== 578
 -- truncate_limit: 100
 select * from p t1 where exists
   (select 1 from p t2 where t1.a = t2.a and t1.a = 1)
@@ -7244,27 +7315,27 @@ FILTER: schema="" table="t2" column="a"
 FILTER: schema="" table="t1" column="a"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM p t1 WHERE EXISTS (SELECT 1 FROM p t2 WHERE t1.a = t2.a AND t1.a = 1)"
-== 574
+== 579
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 575
+== 580
 -- truncate_limit: 100
 -- test cases where we can remove a join, but not a PHV computed at it
 begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 576
+== 581
 -- truncate_limit: 100
 create temp table t (a int unique, b int)
 --
 TABLE: name="t" schema="" table="t" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE t (a int UNIQUE, b int)"
-== 577
+== 582
 -- truncate_limit: 100
 insert into t values (1,1), (2,2)
 --
@@ -7272,7 +7343,7 @@ TABLE: name="t" schema="" table="t" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO t VALUES (1, 1), (2, 2)"
-== 578
+== 583
 -- truncate_limit: 100
 explain (costs off)
 select 1
@@ -7296,7 +7367,7 @@ FILTER: schema="" table="s" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM t t1 LEFT JOIN (SELECT t2.a, 1 AS c FROM t t2 LEFT JOIN t t3 ON..."
-== 579
+== 584
 -- truncate_limit: 100
 explain (costs off)
 select t1.a, s.*
@@ -7320,7 +7391,7 @@ FILTER: schema="" table="s" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT t1.a, s.* FROM t t1 LEFT JOIN LATERAL (SELECT t2.a, COALESCE(t1.a, 1) ..."
-== 580
+== 585
 -- truncate_limit: 100
 select t1.a, s.*
 from t t1
@@ -7342,13 +7413,13 @@ FILTER: schema="" table="s" column="a"
 FILTER: schema="" table="s" column="c"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM t t1 LEFT JOIN LATERAL (SELECT ... FROM t t2 LEFT JOIN t t3 ON t2.a = t3.a) s ON ..."
-== 581
+== 586
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 582
+== 587
 -- truncate_limit: 100
 -- test case to expose miscomputation of required relid set for a PHV
 explain (verbose, costs off)
@@ -7369,7 +7440,7 @@ FILTER: schema="" table="" column="q2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT i8.*, ss.v, t.unique2 FROM int8_tbl i8 LEFT JOIN int4_tbl i4 ..."
-== 583
+== 588
 -- truncate_limit: 100
 select i8.*, ss.v, t.unique2
   from int8_tbl i8
@@ -7387,7 +7458,7 @@ ALIAS: "t"="tenk1"
 FILTER: schema="" table="" column="q2"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM int8_tbl i8 LEFT JOIN int4_tbl i4 ON i4.f1 = 1 LEFT JOIN LATERAL (SELECT ...) ss ..."
-== 584
+== 589
 -- truncate_limit: 100
 -- and check a related issue where we miscompute required relids for
 -- a PHV that's been translated to a child rel
@@ -7396,14 +7467,14 @@ create temp table parttbl (a integer primary key) partition by range (a)
 TABLE: name="parttbl" schema="" table="parttbl" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE parttbl (a int PRIMARY KEY) PARTITION BY RANGE (a)"
-== 585
+== 590
 -- truncate_limit: 100
 create temp table parttbl1 partition of parttbl for values from (1) to (100)
 --
 TABLE: name="parttbl1" schema="" table="parttbl1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE parttbl1 PARTITION OF parttbl FOR VALUES FROM (1) TO (100)"
-== 586
+== 591
 -- truncate_limit: 100
 insert into parttbl values (11), (12)
 --
@@ -7411,7 +7482,7 @@ TABLE: name="parttbl" schema="" table="parttbl" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO parttbl VALUES (11), (12)"
-== 587
+== 592
 -- truncate_limit: 100
 explain (costs off)
 select * from
@@ -7427,7 +7498,7 @@ FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT *, 12 AS phv FROM parttbl) ss RIGHT JOIN int4_tbl ON tr..."
-== 588
+== 593
 -- truncate_limit: 100
 select * from
   (select *, 12 as phv from parttbl) as ss
@@ -7441,7 +7512,7 @@ FILTER: schema="" table="ss" column="phv"
 FILTER: schema="" table="" column="f1"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ... FROM parttbl) ss RIGHT JOIN int4_tbl ON true WHERE ..."
-== 589
+== 594
 -- truncate_limit: 100
 -- bug #8444: we've historically allowed duplicate aliases within aliased JOINs
 
@@ -7455,7 +7526,7 @@ ALIAS: "x"="int4_tbl"
 ALIAS: "y"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int8_tbl x JOIN (int4_tbl x CROSS JOIN int4_tbl y ) j ON q1 = f1"
-== 590
+== 595
 -- truncate_limit: 100
 -- error
 select * from
@@ -7468,7 +7539,7 @@ ALIAS: "x"="int4_tbl"
 ALIAS: "y"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int8_tbl x JOIN (int4_tbl x CROSS JOIN int4_tbl y ) j ON q1 = y.f1"
-== 591
+== 596
 -- truncate_limit: 100
 -- error
 select * from
@@ -7481,7 +7552,7 @@ ALIAS: "x"="int4_tbl"
 ALIAS: "y"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int8_tbl x JOIN (int4_tbl x CROSS JOIN int4_tbl y(ff) ) j ON q1 = f1"
-== 592
+== 597
 -- truncate_limit: 100
 -- ok
 
@@ -7494,20 +7565,20 @@ set enable_hashjoin to off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_hashjoin TO OFF"
-== 593
+== 598
 -- truncate_limit: 100
 set enable_mergejoin to off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_mergejoin TO OFF"
-== 594
+== 599
 -- truncate_limit: 100
 create table sj (a int unique, b int, c int unique)
 --
 TABLE: name="sj" schema="" table="sj" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE sj (a int UNIQUE, b int, c int UNIQUE)"
-== 595
+== 600
 -- truncate_limit: 100
 insert into sj values (1, null, 2), (null, 2, null), (2, 1, 1)
 --
@@ -7515,14 +7586,14 @@ TABLE: name="sj" schema="" table="sj" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO sj VALUES (1, NULL, 2), (NULL, 2, NULL), (2, 1, 1)"
-== 596
+== 601
 -- truncate_limit: 100
 analyze sj
 --
 TABLE: name="sj" schema="" table="sj" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE sj"
-== 597
+== 602
 -- truncate_limit: 100
 -- Trivial self-join case.
 explain (costs off)
@@ -7538,8 +7609,8 @@ FILTER: schema="" table="q" column="b"
 FILTER: schema="" table="q" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT p.* FROM sj p, sj q WHERE q.a = p.a AND q.b = (q.a - 1)"
-== 598
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT p.* FROM sj p, sj q WHERE q.a = p.a AND q.b = q.a - 1"
+== 603
 -- truncate_limit: 100
 select p.* from sj p, sj q where q.a = p.a and q.b = q.a - 1
 --
@@ -7552,8 +7623,8 @@ FILTER: schema="" table="p" column="a"
 FILTER: schema="" table="q" column="b"
 FILTER: schema="" table="q" column="a"
 STMT: SelectStmt
-TRUNCATED: "SELECT p.* FROM sj p, sj q WHERE q.a = p.a AND q.b = (q.a - 1)"
-== 599
+TRUNCATED: "SELECT p.* FROM sj p, sj q WHERE q.a = p.a AND q.b = q.a - 1"
+== 604
 -- truncate_limit: 100
 -- Self-join removal performs after a subquery pull-up process and could remove
 -- such kind of self-join too. Check this option.
@@ -7572,7 +7643,7 @@ FILTER: schema="" table="q" column="b"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj p WHERE EXISTS (SELECT * FROM sj q WHERE q.a = p.a AND q.b <..."
-== 600
+== 605
 -- truncate_limit: 100
 select * from sj p
 where exists (select * from sj q
@@ -7587,7 +7658,7 @@ FILTER: schema="" table="p" column="a"
 FILTER: schema="" table="q" column="b"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM sj p WHERE EXISTS (SELECT * FROM sj q WHERE q.a = p.a AND q.b < 10)"
-== 601
+== 606
 -- truncate_limit: 100
 -- Don't remove self-join for the case of equality of two different unique columns.
 explain (costs off)
@@ -7603,7 +7674,7 @@ FILTER: schema="" table="t1" column="b"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj t1, sj t2 WHERE t1.a = t2.c AND t1.b IS NOT NULL"
-== 602
+== 607
 -- truncate_limit: 100
 -- Ensure that relations with TABLESAMPLE clauses are not considered as
 -- candidates to be removed
@@ -7619,7 +7690,7 @@ ALIAS: "t1"="sj"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj t1 JOIN LATERAL (SELECT * FROM sj TABLESAMPLE system(t1.b)) ..."
-== 603
+== 608
 -- truncate_limit: 100
 -- Ensure that SJE does not form a self-referential lateral dependency
 explain (costs off)
@@ -7638,7 +7709,7 @@ FILTER: schema="" table="s" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj t1 LEFT JOIN LATERAL (SELECT t1.a AS t1a, * FROM sj t2) s ON..."
-== 604
+== 609
 -- truncate_limit: 100
 -- Degenerated case.
 explain (costs off)
@@ -7654,7 +7725,7 @@ FILTER: schema="" table="q2" column="y"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT a AS x FROM sj WHERE false) q1, (SELECT a AS y FROM sj ..."
-== 605
+== 610
 -- truncate_limit: 100
 -- We can't use a cross-EC generated self join qual because of current logic of
 -- the generate_join_implied_equalities routine.
@@ -7674,7 +7745,7 @@ FILTER: schema="" table="t2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj t1, sj t2 WHERE t1.a = t1.b AND t1.b = t2.b AND t2.b = t2.a"
-== 606
+== 611
 -- truncate_limit: 100
 explain (costs off)
 select * from sj t1, sj t2, sj t3
@@ -7700,7 +7771,7 @@ FILTER: schema="" table="t3" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj t1, sj t2, sj t3 WHERE t1.a = t1.b AND t1.b = t2.b AND t2.b ..."
-== 607
+== 612
 -- truncate_limit: 100
 -- Double self-join removal.
 -- Use a condition on "b + 1", not on "b", for the second join, so that
@@ -7721,7 +7792,7 @@ ALIAS: "t3"="sj"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj t1 JOIN sj t2 ON t1.a = t2.a AND t1.b = t2.b JOIN sj t3 ON t..."
-== 608
+== 613
 -- truncate_limit: 100
 -- subselect that references the removed relation
 explain (costs off)
@@ -7743,7 +7814,7 @@ FILTER: schema="" table="t1" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT t1.a, (SELECT a FROM sj WHERE a = t2.a AND a = t1.a) FROM sj t1, sj t2..."
-== 609
+== 614
 -- truncate_limit: 100
 -- self-join under outer join
 explain (costs off)
@@ -7759,7 +7830,7 @@ ALIAS: "z"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj x JOIN sj y ON x.a = y.a LEFT JOIN int8_tbl z ON x.a = z.q1"
-== 610
+== 615
 -- truncate_limit: 100
 explain (costs off)
 select * from sj x join sj y on x.a = y.a
@@ -7774,7 +7845,7 @@ ALIAS: "z"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj x JOIN sj y ON x.a = y.a LEFT JOIN int8_tbl z ON y.a = z.q1"
-== 611
+== 616
 -- truncate_limit: 100
 explain (costs off)
 select * from (
@@ -7798,7 +7869,7 @@ FILTER: schema="" table="t4" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT t1.*, t2.a AS ax FROM sj t1 JOIN sj t2 ON t1.a = t2.a A..."
-== 612
+== 617
 -- truncate_limit: 100
 -- Test that placeholders are updated correctly after join removal
 explain (costs off)
@@ -7817,7 +7888,7 @@ ALIAS: "y"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (VALUES (1)) x LEFT JOIN (SELECT COALESCE(y.q1, 1) FROM int8_tb..."
-== 613
+== 618
 -- truncate_limit: 100
 -- Test that references to the removed rel in lateral subqueries are replaced
 -- correctly after join removal
@@ -7833,7 +7904,7 @@ ALIAS: "t2"="sj"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t3.a FROM sj t1 JOIN sj t2 ON t1.a = t2.a JOIN LATERAL (SELEC..."
-== 614
+== 619
 -- truncate_limit: 100
 explain (verbose, costs off)
 select t3.a from sj t1
@@ -7847,7 +7918,7 @@ ALIAS: "t2"="sj"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t3.a FROM sj t1 JOIN sj t2 ON t1.a = t2.a JOIN LATERAL (SELEC..."
-== 615
+== 620
 -- truncate_limit: 100
 explain (verbose, costs off)
 select t4.a from sj t1
@@ -7863,7 +7934,7 @@ ALIAS: "t3"="sj"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t4.a FROM sj t1 JOIN sj t2 ON t1.a = t2.a JOIN LATERAL (SELEC..."
-== 616
+== 621
 -- truncate_limit: 100
 -- Check updating of semi_rhs_exprs links from upper-level semi join to
 -- the removing relation
@@ -7881,7 +7952,7 @@ FILTER: schema="" table="t1" column="b"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.a FROM sj t1 WHERE t1.b IN (SELECT t2.b FROM sj t2 JOIN sj..."
-== 617
+== 622
 -- truncate_limit: 100
 |--
 -- SJE corner case: uniqueness of an inner is [partially] derived from
@@ -7895,7 +7966,7 @@ TABLE: name="sj" schema="" table="sj" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO sj VALUES (3, 1, 3)"
-== 618
+== 623
 -- truncate_limit: 100
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
@@ -7912,7 +7983,7 @@ FILTER: schema="" table="j2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 3"
-== 619
+== 624
 -- truncate_limit: 100
 -- Return one row
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 3
@@ -7927,7 +7998,7 @@ FILTER: schema="" table="j1" column="a"
 FILTER: schema="" table="j2" column="a"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 3"
-== 620
+== 625
 -- truncate_limit: 100
 -- Remove SJ, define uniqueness by a constant
 EXPLAIN (COSTS OFF)
@@ -7944,7 +8015,7 @@ FILTER: schema="" table="j2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 2"
-== 621
+== 626
 -- truncate_limit: 100
 -- Return one row
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 2
@@ -7959,7 +8030,7 @@ FILTER: schema="" table="j1" column="a"
 FILTER: schema="" table="j2" column="a"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j2.a = 2"
-== 622
+== 627
 -- truncate_limit: 100
 -- Remove SJ, define uniqueness by a constant expression
 EXPLAIN (COSTS OFF)
@@ -7982,8 +8053,8 @@ FILTER: schema="" table="j1" column="a"
 FILTER: schema="" table="j2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = ((extract ('dow' FROM..."
-== 623
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = (extract ('dow' FROM ..."
+== 628
 -- truncate_limit: 100
 -- Return one row
 SELECT * FROM sj j1, sj j2
@@ -8005,7 +8076,7 @@ FILTER: schema="" table="j1" column="a"
 FILTER: schema="" table="j2" column="a"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM sj j1, sj j2 WHERE ..."
-== 624
+== 629
 -- truncate_limit: 100
 -- Remove SJ
 EXPLAIN (COSTS OFF)
@@ -8022,7 +8093,7 @@ FILTER: schema="" table="j2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 1 AND j2.a = 1"
-== 625
+== 630
 -- truncate_limit: 100
 -- Return no rows
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 1 AND j2.a = 1
@@ -8037,7 +8108,7 @@ FILTER: schema="" table="j1" column="a"
 FILTER: schema="" table="j2" column="a"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 1 AND j2.a = 1"
-== 626
+== 631
 -- truncate_limit: 100
 -- Shuffle a clause. Remove SJ
 EXPLAIN (COSTS OFF)
@@ -8054,7 +8125,7 @@ FILTER: schema="" table="j2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 1 = j1.a AND j2.a = 1"
-== 627
+== 632
 -- truncate_limit: 100
 -- Return no rows
 SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 1 = j1.a AND j2.a = 1
@@ -8069,7 +8140,7 @@ FILTER: schema="" table="j1" column="a"
 FILTER: schema="" table="j2" column="a"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 1 = j1.a AND j2.a = 1"
-== 628
+== 633
 -- truncate_limit: 100
 -- SJE Corner case: a 'a.x=a.x' clause, have replaced with 'a.x IS NOT NULL'
 -- after SJ elimination it shouldn't be a mergejoinable clause.
@@ -8090,7 +8161,7 @@ FILTER: schema="" table="t2" column="b"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT t4.* FROM (SELECT t1.*, t2.a AS a1 FROM sj t1, sj t2 WHERE t1.b = t2.b..."
-== 629
+== 634
 -- truncate_limit: 100
 SELECT t4.*
 FROM (SELECT t1.*, t2.a AS a1 FROM sj t1, sj t2 WHERE t1.b = t2.b) AS t3
@@ -8107,7 +8178,7 @@ FILTER: schema="" table="t1" column="b"
 FILTER: schema="" table="t2" column="b"
 STMT: SelectStmt
 TRUNCATED: "SELECT t4.* FROM (SELECT ... FROM sj t1, sj t2 WHERE ...) t3 JOIN sj t4 ON t4.a = t3.a WHERE ..."
-== 630
+== 635
 -- truncate_limit: 100
 -- Functional index
 CREATE UNIQUE INDEX sj_fn_idx ON sj((a * a))
@@ -8115,7 +8186,7 @@ CREATE UNIQUE INDEX sj_fn_idx ON sj((a * a))
 TABLE: name="sj" schema="" table="sj" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX sj_fn_idx ON sj USING btree ((a * a))"
-== 631
+== 636
 -- truncate_limit: 100
 -- Remove SJ
 EXPLAIN (COSTS OFF)
@@ -8134,8 +8205,8 @@ FILTER: schema="" table="j2" column="a"
 FILTER: schema="" table="j2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND (j1.a * j1.a) = 1 AND (j2.a ..."
-== 632
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a * j1.a = 1 AND j2.a * j..."
+== 637
 -- truncate_limit: 100
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
@@ -8154,8 +8225,8 @@ FILTER: schema="" table="j2" column="a"
 FILTER: schema="" table="j2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND (j1.a * j1.a) = 1 AND (j2.a ..."
-== 633
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a * j1.a = 1 AND j2.a * j..."
+== 638
 -- truncate_limit: 100
 -- Restriction contains expressions in both sides, Remove SJ.
 EXPLAIN (COSTS OFF)
@@ -8180,8 +8251,8 @@ FILTER: schema="" table="j2" column="a"
 FILTER: schema="" table="j2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND (j1.a * j1.a) = ((extract ('..."
-== 634
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a * j1.a = (extract ('dow..."
+== 639
 -- truncate_limit: 100
 -- Empty set of rows should be returned
 SELECT * FROM sj j1, sj j2
@@ -8205,7 +8276,7 @@ FILTER: schema="" table="j2" column="a"
 FILTER: schema="" table="j2" column="a"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM sj j1, sj j2 WHERE ..."
-== 635
+== 640
 -- truncate_limit: 100
 -- Restriction contains volatile function - disable SJE feature.
 EXPLAIN (COSTS OFF)
@@ -8230,8 +8301,8 @@ FILTER: schema="" table="j2" column="a"
 FILTER: schema="" table="j2" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND ((j1.a * j1.c) / 3) = ((rand..."
-== 636
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a * j1.c / 3 = (random() ..."
+== 641
 -- truncate_limit: 100
 -- Return one row
 SELECT * FROM sj j1, sj j2
@@ -8255,7 +8326,7 @@ FILTER: schema="" table="j2" column="a"
 FILTER: schema="" table="j2" column="c"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM sj j1, sj j2 WHERE ..."
-== 637
+== 642
 -- truncate_limit: 100
 -- Multiple filters
 CREATE UNIQUE INDEX sj_temp_idx1 ON sj(a,b,c)
@@ -8263,7 +8334,7 @@ CREATE UNIQUE INDEX sj_temp_idx1 ON sj(a,b,c)
 TABLE: name="sj" schema="" table="sj" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX sj_temp_idx1 ON sj USING btree (a, b, c)"
-== 638
+== 643
 -- truncate_limit: 100
 -- Remove SJ
 EXPLAIN (COSTS OFF)
@@ -8283,7 +8354,7 @@ FILTER: schema="" table="j2" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2 AND j1.c = 3 AND j2..."
-== 639
+== 644
 -- truncate_limit: 100
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
@@ -8303,14 +8374,14 @@ FILTER: schema="" table="j2" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 2 = j1.a AND j1.c = 3 AND j2..."
-== 640
+== 645
 -- truncate_limit: 100
 CREATE UNIQUE INDEX sj_temp_idx ON sj(a,b)
 --
 TABLE: name="sj" schema="" table="sj" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX sj_temp_idx ON sj USING btree (a, b)"
-== 641
+== 646
 -- truncate_limit: 100
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
@@ -8326,7 +8397,7 @@ FILTER: schema="" table="j1" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND j1.a = 2"
-== 642
+== 647
 -- truncate_limit: 100
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
@@ -8342,7 +8413,7 @@ FILTER: schema="" table="j2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND 2 = j2.a"
-== 643
+== 648
 -- truncate_limit: 100
 -- Don't remove SJ
 EXPLAIN (COSTS OFF)
@@ -8359,13 +8430,13 @@ FILTER: schema="" table="j2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj j1, sj j2 WHERE j1.b = j2.b AND (j1.a = 1 OR j2.a = 1)"
-== 644
+== 649
 -- truncate_limit: 100
 DROP INDEX sj_fn_idx, sj_temp_idx1, sj_temp_idx
 --
 STMT: DropStmt
 TRUNCATED: "DROP INDEX sj_fn_idx, sj_temp_idx1, sj_temp_idx"
-== 645
+== 650
 -- truncate_limit: 100
 -- Test that OR predicated are updated correctly after join removal
 CREATE TABLE tab_with_flag ( id INT PRIMARY KEY, is_flag SMALLINT)
@@ -8373,14 +8444,14 @@ CREATE TABLE tab_with_flag ( id INT PRIMARY KEY, is_flag SMALLINT)
 TABLE: name="tab_with_flag" schema="" table="tab_with_flag" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE tab_with_flag (id int PRIMARY KEY, is_flag smallint)"
-== 646
+== 651
 -- truncate_limit: 100
 CREATE INDEX idx_test_is_flag ON tab_with_flag (is_flag)
 --
 TABLE: name="tab_with_flag" schema="" table="tab_with_flag" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE INDEX idx_test_is_flag ON tab_with_flag USING btree (is_flag)"
-== 647
+== 652
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT COUNT(*) FROM tab_with_flag
@@ -8398,14 +8469,14 @@ FILTER: schema="" table="" column="id"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM tab_with_flag WHERE (is_flag IS NULL OR is_flag = 0) AND..."
-== 648
+== 653
 -- truncate_limit: 100
 DROP TABLE tab_with_flag
 --
 TABLE: name="tab_with_flag" schema="" table="tab_with_flag" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE tab_with_flag"
-== 649
+== 654
 -- truncate_limit: 100
 -- HAVING clause
 explain (costs off)
@@ -8419,7 +8490,7 @@ FUNCTION: name="sum" function="sum" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT p.b FROM sj p JOIN sj q ON p.a = q.a GROUP BY p.b HAVING sum(p.a) = 1"
-== 650
+== 655
 -- truncate_limit: 100
 -- update lateral references and range table entry reference
 explain (verbose, costs off)
@@ -8436,7 +8507,7 @@ FILTER: schema="" table="y" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM (SELECT x.* FROM sj x, sj y WHERE x.a = y.a) q, LATERA..."
-== 651
+== 656
 -- truncate_limit: 100
 explain (verbose, costs off)
 select 1 from (select y.* from sj x, sj y where x.a = y.a) q,
@@ -8452,7 +8523,7 @@ FILTER: schema="" table="y" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM (SELECT y.* FROM sj x, sj y WHERE x.a = y.a) q, LATERA..."
-== 652
+== 657
 -- truncate_limit: 100
 -- Test that a non-EC-derived join clause is processed correctly. Use an
 -- outer join so that we can't form an EC.
@@ -8467,8 +8538,8 @@ ALIAS: "q"="sj"
 ALIAS: "r"="sj"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj p JOIN sj q ON p.a = q.a LEFT JOIN sj r ON (p.a + q.a) = r.a"
-== 653
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj p JOIN sj q ON p.a = q.a LEFT JOIN sj r ON p.a + q.a = r.a"
+== 658
 -- truncate_limit: 100
 -- FIXME this constant false filter doesn't look good. Should we merge
 -- equivalence classes?
@@ -8486,7 +8557,7 @@ FILTER: schema="" table="q" column="b"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj p, sj q WHERE p.a = q.a AND p.b = 1 AND q.b = 2"
-== 654
+== 659
 -- truncate_limit: 100
 -- Check that attr_needed is updated correctly after self-join removal. In this
 -- test, the join of j1 with j2 is removed. k1.b is required at either j1 or j2.
@@ -8499,26 +8570,26 @@ create table sk (a int, b int)
 TABLE: name="sk" schema="" table="sk" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE sk (a int, b int)"
-== 655
+== 660
 -- truncate_limit: 100
 create index on sk(a)
 --
 TABLE: name="sk" schema="" table="sk" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE INDEX ON sk USING btree (a)"
-== 656
+== 661
 -- truncate_limit: 100
 set join_collapse_limit to 1
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET join_collapse_limit TO 1"
-== 657
+== 662
 -- truncate_limit: 100
 set enable_seqscan to off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_seqscan TO OFF"
-== 658
+== 663
 -- truncate_limit: 100
 explain (costs off) select 1 from
 	(sk k1 join sk k2 on k1.a = k2.a)
@@ -8535,7 +8606,7 @@ ALIAS: "k2"="sk"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM sk k1 JOIN sk k2 ON k1.a = k2.a JOIN (sj j1 JOIN sj j2 ON j1.a ..."
-== 659
+== 664
 -- truncate_limit: 100
 explain (costs off) select 1 from
 	(sk k1 join sk k2 on k1.a = k2.a)
@@ -8552,19 +8623,19 @@ ALIAS: "k2"="sk"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM sk k1 JOIN sk k2 ON k1.a = k2.a JOIN (sj j1 JOIN sj j2 ON j1.a ..."
-== 660
+== 665
 -- truncate_limit: 100
 reset join_collapse_limit
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET join_collapse_limit"
-== 661
+== 666
 -- truncate_limit: 100
 reset enable_seqscan
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_seqscan"
-== 662
+== 667
 -- truncate_limit: 100
 -- Check that clauses from the join filter list is not lost on the self-join removal
 CREATE TABLE emp1 (id SERIAL PRIMARY KEY NOT NULL, code int)
@@ -8572,7 +8643,7 @@ CREATE TABLE emp1 (id SERIAL PRIMARY KEY NOT NULL, code int)
 TABLE: name="emp1" schema="" table="emp1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE emp1 (id serial PRIMARY KEY NOT NULL, code int)"
-== 663
+== 668
 -- truncate_limit: 100
 EXPLAIN (VERBOSE, COSTS OFF)
 SELECT * FROM emp1 e1, emp1 e2 WHERE e1.id = e2.id AND e2.code <> e1.code
@@ -8588,7 +8659,7 @@ FILTER: schema="" table="e1" column="code"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM emp1 e1, emp1 e2 WHERE e1.id = e2.id AND e2.code <> e1..."
-== 664
+== 669
 -- truncate_limit: 100
 -- Shuffle self-joined relations. Only in the case of iterative deletion
 -- attempts explains of these queries will be identical.
@@ -8597,7 +8668,7 @@ CREATE UNIQUE INDEX ON emp1((id*id))
 TABLE: name="emp1" schema="" table="emp1" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX ON emp1 USING btree ((id * id))"
-== 665
+== 670
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3
@@ -8618,8 +8689,8 @@ FILTER: schema="" table="c3" column="id"
 FILTER: schema="" table="c3" column="id"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c1.id = c2.id AND (c1.id..."
-== 666
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c1.id = c2.id AND c1.id ..."
+== 671
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3
@@ -8640,8 +8711,8 @@ FILTER: schema="" table="c2" column="id"
 FILTER: schema="" table="c2" column="id"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c1.id = c3.id AND (c1.id..."
-== 667
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c1.id = c3.id AND c1.id ..."
+== 672
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3
@@ -8662,8 +8733,8 @@ FILTER: schema="" table="c1" column="id"
 FILTER: schema="" table="c1" column="id"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c3.id = c2.id AND (c3.id..."
-== 668
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM emp1 c1, emp1 c2, emp1 c3 WHERE c3.id = c2.id AND c3.id ..."
+== 673
 -- truncate_limit: 100
 -- Check the usage of a parse tree by the set operations (bug #18170)
 EXPLAIN (COSTS OFF)
@@ -8682,7 +8753,7 @@ FILTER: schema="" table="c2" column="id"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT c1.code FROM emp1 c1 LEFT JOIN emp1 c2 ON c1.id = c2.id WHERE c2.id IS..."
-== 669
+== 674
 -- truncate_limit: 100
 -- Check that SJE removes references from PHVs correctly
 explain (costs off)
@@ -8703,7 +8774,7 @@ ALIAS: "t4"="emp1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM emp1 t1 LEFT JOIN (SELECT COALESCE(t3.code, 1) FROM emp1 t2 LEF..."
-== 670
+== 675
 -- truncate_limit: 100
 -- Try PHV, which could potentially be removed completely by SJE, but that's
 -- not implemented yet.
@@ -8724,7 +8795,7 @@ FILTER: schema="" table="s1" column="x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM emp1 t1 LEFT JOIN ((SELECT 1 AS x, * FROM emp1 t2) s1 ..."
-== 671
+== 676
 -- truncate_limit: 100
 -- Check that PHVs do not impose any constraints on removing self joins
 explain (verbose, costs off)
@@ -8739,7 +8810,7 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM emp1 t1 JOIN emp1 t2 ON t1.id = t2.id LEFT JOIN LATERA..."
-== 672
+== 677
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from generate_series(1,10) t1(id) left join
@@ -8754,7 +8825,7 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM generate_series(1, 10) t1(id) LEFT JOIN LATERAL (SELEC..."
-== 673
+== 678
 -- truncate_limit: 100
 -- This is a degenerate case of PHV usage: it is evaluated and needed inside
 -- a baserel scan operation that the SJE removes.  The PHV in this test should
@@ -8768,14 +8839,14 @@ CREATE TABLE tbl_phv(x int, y int PRIMARY KEY)
 TABLE: name="tbl_phv" schema="" table="tbl_phv" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE tbl_phv (x int, y int PRIMARY KEY)"
-== 674
+== 679
 -- truncate_limit: 100
 CREATE INDEX tbl_phv_idx ON tbl_phv(x)
 --
 TABLE: name="tbl_phv" schema="" table="tbl_phv" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE INDEX tbl_phv_idx ON tbl_phv USING btree (x)"
-== 675
+== 680
 -- truncate_limit: 100
 INSERT INTO tbl_phv (x, y)
   SELECT gs, gs FROM generate_series(1,100) AS gs
@@ -8785,14 +8856,14 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO tbl_phv (x, y) SELECT gs, gs FROM generate_series(1, 100) gs"
-== 676
+== 681
 -- truncate_limit: 100
 VACUUM ANALYZE tbl_phv
 --
 TABLE: name="tbl_phv" schema="" table="tbl_phv" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "VACUUM (ANALYZE) tbl_phv"
-== 677
+== 682
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF, VERBOSE)
 SELECT 1 FROM tbl_phv t1 LEFT JOIN
@@ -8813,14 +8884,14 @@ FILTER: schema="" table="t1" column="x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF, VERBOSE) SELECT 1 FROM tbl_phv t1 LEFT JOIN ((SELECT 1 AS extra, x, y FROM tb..."
-== 678
+== 683
 -- truncate_limit: 100
 DROP TABLE IF EXISTS tbl_phv
 --
 TABLE: name="tbl_phv" schema="" table="tbl_phv" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE IF EXISTS tbl_phv"
-== 679
+== 684
 -- truncate_limit: 100
 -- Check that SJE replaces join clauses involving the removed rel correctly
 explain (costs off)
@@ -8837,7 +8908,7 @@ ALIAS: "t3"="emp1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM emp1 t1 JOIN emp1 t2 ON t1.id = t2.id LEFT JOIN emp1 t3 ON t1.i..."
-== 680
+== 685
 -- truncate_limit: 100
 -- Check that SJE doesn't replace the target relation
 EXPLAIN (COSTS OFF)
@@ -8852,7 +8923,7 @@ STMT: ExplainStmt
 STMT: UpdateStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) WITH t1 AS (SELECT * FROM emp1) UPDATE emp1 SET code = t1.code + 1 FROM t1 WH..."
-== 681
+== 686
 -- truncate_limit: 100
 -- Check that SJE correctly replaces relations in OR-clauses
 EXPLAIN (COSTS OFF)
@@ -8869,7 +8940,7 @@ ALIAS: "t3"="emp1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM emp1 t1 JOIN emp1 t2 ON t1.id = t2.id LEFT JOIN emp1 t3 ON t1.c..."
-== 682
+== 687
 -- truncate_limit: 100
 INSERT INTO emp1 VALUES (1, 1), (2, 1)
 --
@@ -8877,7 +8948,7 @@ TABLE: name="emp1" schema="" table="emp1" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO emp1 VALUES (1, 1), (2, 1)"
-== 683
+== 688
 -- truncate_limit: 100
 WITH t1 AS (SELECT * FROM emp1)
 UPDATE emp1 SET code = t1.code + 1 FROM t1
@@ -8889,14 +8960,14 @@ CTE: "t1"
 STMT: UpdateStmt
 STMT: SelectStmt
 TRUNCATED: "WITH t1 AS (...) UPDATE emp1 SET ... = ... FROM t1 WHERE ... RETURNING emp1.id, emp1.code, t1.code"
-== 684
+== 689
 -- truncate_limit: 100
 TRUNCATE emp1
 --
 TABLE: name="emp1" schema="" table="emp1" ctx=DDL
 STMT: TruncateStmt
 TRUNCATED: "TRUNCATE emp1"
-== 685
+== 690
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 UPDATE sj sq SET b = 1 FROM sj as sz WHERE sq.a = sz.a
@@ -8908,7 +8979,7 @@ ALIAS: "sz"="sj"
 STMT: ExplainStmt
 STMT: UpdateStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) UPDATE sj sq SET b = 1 FROM sj sz WHERE sq.a = sz.a"
-== 686
+== 691
 -- truncate_limit: 100
 CREATE RULE sj_del_rule AS ON DELETE TO sj
   DO INSTEAD
@@ -8917,7 +8988,7 @@ CREATE RULE sj_del_rule AS ON DELETE TO sj
 TABLE: name="sj" schema="" table="sj" ctx=DDL
 STMT: RuleStmt
 TRUNCATED: "CREATE RULE sj_del_rule AS ON DELETE TO sj DO INSTEAD UPDATE sj SET a = 1 WHERE a = old.a"
-== 687
+== 692
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF) DELETE FROM sj
 --
@@ -8925,14 +8996,14 @@ TABLE: name="sj" schema="" table="sj" ctx=DML
 STMT: ExplainStmt
 STMT: DeleteStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) DELETE FROM sj"
-== 688
+== 693
 -- truncate_limit: 100
 DROP RULE sj_del_rule ON sj CASCADE
 --
 TABLE: name="sj" schema="" table="sj" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP RULE sj_del_rule ON sj CASCADE"
-== 689
+== 694
 -- truncate_limit: 100
 -- Check that SJE does not mistakenly omit qual clauses (bug #18187)
 insert into emp1 values (1, 1)
@@ -8941,7 +9012,7 @@ TABLE: name="emp1" schema="" table="emp1" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO emp1 VALUES (1, 1)"
-== 690
+== 695
 -- truncate_limit: 100
 explain (costs off)
 select 1 from emp1 full join
@@ -8961,7 +9032,7 @@ ALIAS: "t3"="emp1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM emp1 FULL JOIN (SELECT * FROM emp1 t1 JOIN (emp1 t2 JOIN emp1 t..."
-== 691
+== 696
 -- truncate_limit: 100
 select 1 from emp1 full join
     (select * from emp1 t1 join
@@ -8979,7 +9050,7 @@ ALIAS: "t2"="emp1"
 ALIAS: "t3"="emp1"
 STMT: SelectStmt
 TRUNCATED: "SELECT 1 FROM emp1 FULL JOIN (SELECT * FROM emp1 t1 JOIN (emp1 t2 JOIN emp1 t3 ON t2.id = t3.id) ..."
-== 692
+== 697
 -- truncate_limit: 100
 -- Check that SJE does not mistakenly re-use knowledge of relation uniqueness
 -- made with different set of quals
@@ -8989,7 +9060,7 @@ TABLE: name="emp1" schema="" table="emp1" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO emp1 VALUES (2, 1)"
-== 693
+== 698
 -- truncate_limit: 100
 explain (costs off)
 select * from emp1 t1 where exists (select * from emp1 t2
@@ -9005,7 +9076,7 @@ FILTER: schema="" table="t2" column="code"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM emp1 t1 WHERE EXISTS (SELECT * FROM emp1 t2 WHERE t2.id = t1.co..."
-== 694
+== 699
 -- truncate_limit: 100
 select * from emp1 t1 where exists (select * from emp1 t2
                                     where t2.id = t1.code and t2.code > 0)
@@ -9019,7 +9090,7 @@ FILTER: schema="" table="t1" column="code"
 FILTER: schema="" table="t2" column="code"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM emp1 t1 WHERE EXISTS (SELECT * FROM emp1 t2 WHERE t2.id = t1.code AND t2.code > 0)"
-== 695
+== 700
 -- truncate_limit: 100
 -- We can remove the join even if we find the join can't duplicate rows and
 -- the base quals of each side are different.  In the following case we end up
@@ -9029,21 +9100,21 @@ create table sl(a int, b int, c int)
 TABLE: name="sl" schema="" table="sl" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE sl (a int, b int, c int)"
-== 696
+== 701
 -- truncate_limit: 100
 create unique index on sl(a, b)
 --
 TABLE: name="sl" schema="" table="sl" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX ON sl USING btree (a, b)"
-== 697
+== 702
 -- truncate_limit: 100
 vacuum analyze sl
 --
 TABLE: name="sl" schema="" table="sl" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "VACUUM (ANALYZE) sl"
-== 698
+== 703
 -- truncate_limit: 100
 -- Both sides are unique, but base quals are different
 explain (costs off)
@@ -9060,7 +9131,7 @@ FILTER: schema="" table="t2" column="b"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sl t1, sl t2 WHERE t1.a = t2.a AND t1.b = 1 AND t2.b = 2"
-== 699
+== 704
 -- truncate_limit: 100
 -- Check NullTest in baserestrictinfo list
 explain (costs off)
@@ -9087,7 +9158,7 @@ FILTER: schema="" table="t2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sl t1, sl t2 WHERE t1.a = t2.a AND t1.b = 1 AND t2.b = 2 AND t1..."
-== 700
+== 705
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from sl t1, sl t2
@@ -9113,7 +9184,7 @@ FILTER: schema="" table="t2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM sl t1, sl t2 WHERE t1.b = t2.b AND t2.a = 3 AND t1.a =..."
-== 701
+== 706
 -- truncate_limit: 100
 -- Join qual isn't mergejoinable, but inner is unique.
 EXPLAIN (COSTS OFF)
@@ -9129,7 +9200,7 @@ FILTER: schema="" table="n2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT n2.a FROM sj n1, sj n2 WHERE n1.a <> n2.a AND n2.a = 1"
-== 702
+== 707
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT * FROM
@@ -9147,7 +9218,7 @@ FILTER: schema="" table="n2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM (SELECT n2.a FROM sj n1, sj n2 WHERE n1.a <> n2.a) q0, sl WHERE..."
-== 703
+== 708
 -- truncate_limit: 100
 -- Do not forget to replace relid in bare Var join clause (bug #19435)
 ALTER TABLE sl ADD COLUMN bool_col boolean
@@ -9155,7 +9226,7 @@ ALTER TABLE sl ADD COLUMN bool_col boolean
 TABLE: name="sl" schema="" table="sl" ctx=DDL
 STMT: AlterTableStmt
 TRUNCATED: "ALTER TABLE sl ADD COLUMN bool_col boolean"
-== 704
+== 709
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT 1 AS c1 FROM sl sl1 LEFT JOIN (sl AS sl2 NATURAL JOIN sl AS sl3)
@@ -9172,7 +9243,7 @@ ALIAS: "sl4"="sl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 AS c1 FROM sl sl1 LEFT JOIN (sl sl2 NATURAL JOIN sl sl3) ON sl2.bool..."
-== 705
+== 710
 -- truncate_limit: 100
 -- Check optimization disabling if it will violate special join conditions.
 -- Two identical joined relations satisfies self join removal conditions but
@@ -9182,42 +9253,42 @@ CREATE TABLE sj_t1 (id serial, a int)
 TABLE: name="sj_t1" schema="" table="sj_t1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE sj_t1 (id serial, a int)"
-== 706
+== 711
 -- truncate_limit: 100
 CREATE TABLE sj_t2 (id serial, a int)
 --
 TABLE: name="sj_t2" schema="" table="sj_t2" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE sj_t2 (id serial, a int)"
-== 707
+== 712
 -- truncate_limit: 100
 CREATE TABLE sj_t3 (id serial, a int)
 --
 TABLE: name="sj_t3" schema="" table="sj_t3" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE sj_t3 (id serial, a int)"
-== 708
+== 713
 -- truncate_limit: 100
 CREATE TABLE sj_t4 (id serial, a int)
 --
 TABLE: name="sj_t4" schema="" table="sj_t4" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE sj_t4 (id serial, a int)"
-== 709
+== 714
 -- truncate_limit: 100
 CREATE UNIQUE INDEX ON sj_t3 USING btree (a,id)
 --
 TABLE: name="sj_t3" schema="" table="sj_t3" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX ON sj_t3 USING btree (a, id)"
-== 710
+== 715
 -- truncate_limit: 100
 CREATE UNIQUE INDEX ON sj_t2 USING btree (id)
 --
 TABLE: name="sj_t2" schema="" table="sj_t2" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX ON sj_t2 USING btree (id)"
-== 711
+== 716
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT * FROM sj_t1
@@ -9254,7 +9325,7 @@ FILTER: schema="" table="sj_t2" column="id"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM sj_t1 JOIN (SELECT sj_t2.id AS id FROM sj_t2 WHERE EXISTS (SELE..."
-== 712
+== 717
 -- truncate_limit: 100
 |--
 -- Test RowMarks-related code
@@ -9273,19 +9344,19 @@ FILTER: schema="" table="a2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT a1.a FROM sj a1, sj a2 WHERE a1.a = a2.a FOR UPDATE"
-== 713
+== 718
 -- truncate_limit: 100
 reset enable_hashjoin
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_hashjoin"
-== 714
+== 719
 -- truncate_limit: 100
 reset enable_mergejoin
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_mergejoin"
-== 715
+== 720
 -- truncate_limit: 100
 |--
 -- Test hints given on incorrect column references are useful
@@ -9300,7 +9371,7 @@ ALIAS: "t1"="tenk1"
 ALIAS: "t2"="tenk2"
 STMT: SelectStmt
 TRUNCATED: "SELECT t1.uunique1 FROM tenk1 t1 JOIN tenk2 t2 ON t1.two = t2.two"
-== 716
+== 721
 -- truncate_limit: 100
 -- error, prefer "t1" suggestion
 select t2.uunique1 from
@@ -9312,7 +9383,7 @@ ALIAS: "t1"="tenk1"
 ALIAS: "t2"="tenk2"
 STMT: SelectStmt
 TRUNCATED: "SELECT t2.uunique1 FROM tenk1 t1 JOIN tenk2 t2 ON t1.two = t2.two"
-== 717
+== 722
 -- truncate_limit: 100
 -- error, prefer "t2" suggestion
 select uunique1 from
@@ -9324,7 +9395,7 @@ ALIAS: "t1"="tenk1"
 ALIAS: "t2"="tenk2"
 STMT: SelectStmt
 TRUNCATED: "SELECT uunique1 FROM tenk1 t1 JOIN tenk2 t2 ON t1.two = t2.two"
-== 718
+== 723
 -- truncate_limit: 100
 -- error, suggest both at once
 select ctid from
@@ -9336,7 +9407,7 @@ ALIAS: "t1"="tenk1"
 ALIAS: "t2"="tenk2"
 STMT: SelectStmt
 TRUNCATED: "SELECT ctid FROM tenk1 t1 JOIN tenk2 t2 ON t1.two = t2.two"
-== 719
+== 724
 -- truncate_limit: 100
 -- error, need qualification
 
@@ -9360,7 +9431,7 @@ FUNCTION: name="unnest" function="unnest" schema="" ctx=Call
 FILTER: schema="" table="" column="schemaname"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM pg_stats s JOIN pg_attribute a ON s.attname = a.attname AND s.tablename = a.attre..."
-== 720
+== 725
 -- truncate_limit: 100
 -- Test bug in rangetable flattening
 explain (verbose, costs off)
@@ -9373,7 +9444,7 @@ FILTER: schema="" table="" column="q1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT 1 FROM (SELECT * FROM int8_tbl WHERE q1 <> (SELECT 42) OFFSET..."
-== 721
+== 726
 -- truncate_limit: 100
 |--
 -- Test LATERAL
@@ -9390,7 +9461,7 @@ FILTER: schema="" table="" column="f1"
 FILTER: schema="" table="a" column="unique1"
 STMT: SelectStmt
 TRUNCATED: "SELECT unique2, x.* FROM tenk1 a, LATERAL (SELECT * FROM int4_tbl b WHERE f1 = a.unique1) x"
-== 722
+== 727
 -- truncate_limit: 100
 explain (costs off)
   select unique2, x.*
@@ -9405,7 +9476,7 @@ FILTER: schema="" table="a" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique2, x.* FROM tenk1 a, LATERAL (SELECT * FROM int4_tbl b WHERE f1 ..."
-== 723
+== 728
 -- truncate_limit: 100
 select unique2, x.*
 from int4_tbl x, lateral (select unique2 from tenk1 where f1 = unique1) ss
@@ -9417,7 +9488,7 @@ FILTER: schema="" table="" column="f1"
 FILTER: schema="" table="" column="unique1"
 STMT: SelectStmt
 TRUNCATED: "SELECT unique2, x.* FROM int4_tbl x, LATERAL (SELECT unique2 FROM tenk1 WHERE f1 = unique1) ss"
-== 724
+== 729
 -- truncate_limit: 100
 explain (costs off)
   select unique2, x.*
@@ -9431,7 +9502,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique2, x.* FROM int4_tbl x, LATERAL (SELECT unique2 FROM tenk1 WHERE..."
-== 725
+== 730
 -- truncate_limit: 100
 explain (costs off)
   select unique2, x.*
@@ -9445,7 +9516,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique2, x.* FROM int4_tbl x CROSS JOIN LATERAL (SELECT unique2 FROM t..."
-== 726
+== 731
 -- truncate_limit: 100
 select unique2, x.*
 from int4_tbl x left join lateral (select unique1, unique2 from tenk1 where f1 = unique1) ss on true
@@ -9457,7 +9528,7 @@ FILTER: schema="" table="" column="f1"
 FILTER: schema="" table="" column="unique1"
 STMT: SelectStmt
 TRUNCATED: "SELECT unique2, x.* FROM int4_tbl x LEFT JOIN LATERAL (SELECT ... FROM tenk1 WHERE ...) ss ON true"
-== 727
+== 732
 -- truncate_limit: 100
 explain (costs off)
   select unique2, x.*
@@ -9471,7 +9542,7 @@ FILTER: schema="" table="" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT unique2, x.* FROM int4_tbl x LEFT JOIN LATERAL (SELECT unique1, unique..."
-== 728
+== 733
 -- truncate_limit: 100
 -- check scoping of lateral versus parent references
 -- the first of these should return int8_tbl.q2, the second int8_tbl.q1
@@ -9480,14 +9551,14 @@ select *, (select r from (select q1 as q2) x, (select q2 as r) y) from int8_tbl
 TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT *, (SELECT r FROM (SELECT q1 AS q2) x, (SELECT q2 AS r) y) FROM int8_tbl"
-== 729
+== 734
 -- truncate_limit: 100
 select *, (select r from (select q1 as q2) x, lateral (select q2 as r) y) from int8_tbl
 --
 TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT *, (SELECT r FROM (SELECT q1 AS q2) x, LATERAL (SELECT q2 AS r) y) FROM int8_tbl"
-== 730
+== 735
 -- truncate_limit: 100
 -- lateral with function in FROM
 select count(*) from tenk1 a, lateral generate_series(1,two) g
@@ -9498,7 +9569,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT count(*) FROM tenk1 a, LATERAL generate_series(1, two) g"
-== 731
+== 736
 -- truncate_limit: 100
 explain (costs off)
   select count(*) from tenk1 a, lateral generate_series(1,two) g
@@ -9510,7 +9581,7 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, LATERAL generate_series(1, two) g"
-== 732
+== 737
 -- truncate_limit: 100
 explain (costs off)
   select count(*) from tenk1 a cross join lateral generate_series(1,two) g
@@ -9522,7 +9593,7 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a CROSS JOIN LATERAL generate_series(1, two) g"
-== 733
+== 738
 -- truncate_limit: 100
 -- don't need the explicit LATERAL keyword for functions
 explain (costs off)
@@ -9535,7 +9606,7 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, generate_series(1, two) g"
-== 734
+== 739
 -- truncate_limit: 100
 -- lateral with UNION ALL subselect
 explain (costs off)
@@ -9555,7 +9626,7 @@ FILTER: schema="" table="" column="q2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM generate_series(100, 200) g, LATERAL (SELECT * FROM int8_tbl a ..."
-== 735
+== 740
 -- truncate_limit: 100
 select * from generate_series(100,200) g,
   lateral (select * from int8_tbl a where g = q1 union all
@@ -9572,7 +9643,7 @@ FILTER: schema="" table="" column="g"
 FILTER: schema="" table="" column="q2"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM generate_series(100, 200) g, LATERAL (SELECT * FROM int8_tbl a WHERE ... UNION ALL ..."
-== 736
+== 741
 -- truncate_limit: 100
 -- lateral with VALUES
 explain (costs off)
@@ -9587,7 +9658,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, tenk1 b JOIN LATERAL (VALUES (a.unique1)) ss(x)..."
-== 737
+== 742
 -- truncate_limit: 100
 select count(*) from tenk1 a,
   tenk1 b join lateral (values(a.unique1)) ss(x) on b.unique2 = ss.x
@@ -9599,7 +9670,7 @@ ALIAS: "b"="tenk1"
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT count(*) FROM tenk1 a, tenk1 b JOIN LATERAL (VALUES (a.unique1)) ss(x) ON b.unique2 = ss.x"
-== 738
+== 743
 -- truncate_limit: 100
 -- lateral with VALUES, no flattening possible
 explain (costs off)
@@ -9614,7 +9685,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 a, tenk1 b JOIN LATERAL (VALUES (a.unique1), (-1))..."
-== 739
+== 744
 -- truncate_limit: 100
 select count(*) from tenk1 a,
   tenk1 b join lateral (values(a.unique1),(-1)) ss(x) on b.unique2 = ss.x
@@ -9626,7 +9697,7 @@ ALIAS: "b"="tenk1"
 FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT count(*) FROM tenk1 a, tenk1 b JOIN LATERAL (VALUES (...)) ss(x) ON b.unique2 = ss.x"
-== 740
+== 745
 -- truncate_limit: 100
 -- lateral injecting a strange outer join condition
 explain (costs off)
@@ -9644,7 +9715,7 @@ ALIAS: "y"="int4_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM int8_tbl a, int8_tbl x LEFT JOIN LATERAL (SELECT a.q1 FROM int4..."
-== 741
+== 746
 -- truncate_limit: 100
 select * from int8_tbl a,
   int8_tbl x left join lateral (select a.q1 from int4_tbl y) ss(z)
@@ -9659,7 +9730,7 @@ ALIAS: "x"="int8_tbl"
 ALIAS: "y"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int8_tbl a, int8_tbl x LEFT JOIN LATERAL (SELECT ... FROM int4_tbl y) ss(z) ON x.q2..."
-== 742
+== 747
 -- truncate_limit: 100
 -- lateral reference to a join alias variable
 select * from (select f1/2 as x from int4_tbl) ss1 join int4_tbl i4 on x = f1,
@@ -9670,7 +9741,7 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 ALIAS: "i4"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ... FROM int4_tbl) ss1 JOIN int4_tbl i4 ON x = f1, LATERAL (SELECT x) ss2(y)"
-== 743
+== 748
 -- truncate_limit: 100
 select * from (select f1 as x from int4_tbl) ss1 join int4_tbl i4 on x = f1,
   lateral (values(x)) ss2(y)
@@ -9680,7 +9751,7 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 ALIAS: "i4"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ... FROM int4_tbl) ss1 JOIN int4_tbl i4 ON x = f1, LATERAL (VALUES (x)) ss2(y)"
-== 744
+== 749
 -- truncate_limit: 100
 select * from ((select f1/2 as x from int4_tbl) ss1 join int4_tbl i4 on x = f1) j,
   lateral (select x) ss2(y)
@@ -9690,7 +9761,7 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 ALIAS: "i4"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM ((SELECT ... FROM int4_tbl) ss1 JOIN int4_tbl i4 ON x = f1 ) j, LATERAL (SELECT x) ..."
-== 745
+== 750
 -- truncate_limit: 100
 -- lateral references requiring pullup
 select * from (values(1)) x(lb),
@@ -9699,7 +9770,7 @@ select * from (values(1)) x(lb),
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (VALUES (1)) x(lb), LATERAL generate_series(lb, 4) x4"
-== 746
+== 751
 -- truncate_limit: 100
 select * from (select f1/1000000000 from int4_tbl) x(lb),
   lateral generate_series(lb,4) x4
@@ -9708,14 +9779,14 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT f1 / 1000000000 FROM int4_tbl) x(lb), LATERAL generate_series(lb, 4) x4"
-== 747
+== 752
 -- truncate_limit: 100
 select * from (values(1)) x(lb),
   lateral (values(lb)) y(lbcopy)
 --
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (VALUES (1)) x(lb), LATERAL (VALUES (lb)) y(lbcopy)"
-== 748
+== 753
 -- truncate_limit: 100
 select * from (values(1)) x(lb),
   lateral (select lb from int4_tbl) y(lbcopy)
@@ -9723,7 +9794,7 @@ select * from (values(1)) x(lb),
 TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (VALUES (1)) x(lb), LATERAL (SELECT lb FROM int4_tbl) y(lbcopy)"
-== 749
+== 754
 -- truncate_limit: 100
 select * from
   int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1,
@@ -9734,7 +9805,7 @@ TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 ALIAS: "x"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int8_tbl x LEFT JOIN (SELECT ... FROM int8_tbl) y ON x.q2 = y.q1, LATERAL (VALUES (..."
-== 750
+== 755
 -- truncate_limit: 100
 select * from
   int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1,
@@ -9745,7 +9816,7 @@ TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 ALIAS: "x"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int8_tbl x LEFT JOIN (SELECT ... FROM int8_tbl) y ON x.q2 = y.q1, LATERAL (SELECT ...."
-== 751
+== 756
 -- truncate_limit: 100
 select x.* from
   int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1,
@@ -9756,7 +9827,7 @@ TABLE: name="int8_tbl" schema="" table="int8_tbl" ctx=Select
 ALIAS: "x"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT x.* FROM int8_tbl x LEFT JOIN (SELECT ... FROM int8_tbl) y ON x.q2 = y.q1, LATERAL (SELECT..."
-== 752
+== 757
 -- truncate_limit: 100
 select v.* from
   (int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1)
@@ -9770,7 +9841,7 @@ ALIAS: "x"="int8_tbl"
 ALIAS: "z"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT v.* FROM int8_tbl x LEFT JOIN (SELECT ... FROM int8_tbl) y ON x.q2 = y.q1 LEFT JOIN int4_t..."
-== 753
+== 758
 -- truncate_limit: 100
 select v.* from
   (int8_tbl x left join (select q1,(select coalesce(q2,0)) q2 from int8_tbl) y on x.q2 = y.q1)
@@ -9784,7 +9855,7 @@ ALIAS: "x"="int8_tbl"
 ALIAS: "z"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT v.* FROM int8_tbl x LEFT JOIN (SELECT ... FROM int8_tbl) y ON x.q2 = y.q1 LEFT JOIN int4_t..."
-== 754
+== 759
 -- truncate_limit: 100
 select v.* from
   (int8_tbl x left join (select q1,(select coalesce(q2,0)) q2 from int8_tbl) y on x.q2 = y.q1)
@@ -9800,7 +9871,7 @@ ALIAS: "x"="int8_tbl"
 ALIAS: "z"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT v.* FROM int8_tbl x LEFT JOIN (SELECT ... FROM int8_tbl) y ON x.q2 = y.q1 LEFT JOIN int4_t..."
-== 755
+== 760
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from
@@ -9814,7 +9885,7 @@ ALIAS: "b"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT *, a.q2 AS x FROM..."
-== 756
+== 761
 -- truncate_limit: 100
 select * from
   int8_tbl a left join
@@ -9826,7 +9897,7 @@ ALIAS: "a"="int8_tbl"
 ALIAS: "b"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT *, a.q2 AS x FROM int8_tbl b) ss ON a.q2 = ss.q1"
-== 757
+== 762
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from
@@ -9840,7 +9911,7 @@ ALIAS: "b"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT *, COALESCE(a.q2,..."
-== 758
+== 763
 -- truncate_limit: 100
 select * from
   int8_tbl a left join
@@ -9852,7 +9923,7 @@ ALIAS: "a"="int8_tbl"
 ALIAS: "b"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT ... FROM int8_tbl b) ss ON a.q2 = ss.q1"
-== 759
+== 764
 -- truncate_limit: 100
 -- lateral can result in join conditions appearing below their
 -- real semantic level
@@ -9869,7 +9940,7 @@ FILTER: schema="" table="j" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int4_tbl i LEFT JOIN LATERAL (SELECT * FROM int2_tbl j..."
-== 760
+== 765
 -- truncate_limit: 100
 select * from int4_tbl i left join
   lateral (select * from int2_tbl j where i.f1 = j.f1) k on true
@@ -9882,7 +9953,7 @@ FILTER: schema="" table="i" column="f1"
 FILTER: schema="" table="j" column="f1"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int4_tbl i LEFT JOIN LATERAL (SELECT * FROM int2_tbl j WHERE i.f1 = j.f1) k ON true"
-== 761
+== 766
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from int4_tbl i left join
@@ -9897,7 +9968,7 @@ FILTER: schema="" table="j" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int4_tbl i LEFT JOIN LATERAL (SELECT COALESCE(i) FROM ..."
-== 762
+== 767
 -- truncate_limit: 100
 select * from int4_tbl i left join
   lateral (select coalesce(i) from int2_tbl j where i.f1 = j.f1) k on true
@@ -9910,7 +9981,7 @@ FILTER: schema="" table="i" column="f1"
 FILTER: schema="" table="j" column="f1"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int4_tbl i LEFT JOIN LATERAL (SELECT ... FROM int2_tbl j WHERE i.f1 = j.f1) k ON true"
-== 763
+== 768
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from int4_tbl a,
@@ -9927,7 +9998,7 @@ ALIAS: "c"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int4_tbl a, LATERAL (SELECT * FROM int4_tbl b LEFT JOI..."
-== 764
+== 769
 -- truncate_limit: 100
 select * from int4_tbl a,
   lateral (
@@ -9942,7 +10013,7 @@ ALIAS: "b"="int4_tbl"
 ALIAS: "c"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int4_tbl a, LATERAL (SELECT * FROM int4_tbl b LEFT JOIN int8_tbl c ON b.f1 = q1 AND..."
-== 765
+== 770
 -- truncate_limit: 100
 -- lateral reference in a PlaceHolderVar evaluated at join level
 explain (verbose, costs off)
@@ -9961,7 +10032,7 @@ ALIAS: "c"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT b.q1 AS bq1, c.q1..."
-== 766
+== 771
 -- truncate_limit: 100
 select * from
   int8_tbl a left join lateral
@@ -9977,7 +10048,7 @@ ALIAS: "b"="int8_tbl"
 ALIAS: "c"="int8_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int8_tbl a LEFT JOIN LATERAL (SELECT ... FROM int8_tbl b CROSS JOIN int8_tbl c) ss ..."
-== 767
+== 772
 -- truncate_limit: 100
 -- case requiring nested PlaceHolderVars
 explain (verbose, costs off)
@@ -10001,7 +10072,7 @@ ALIAS: "d"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl c LEFT JOIN (int8_tbl a LEFT JOIN (SELECT q1,..."
-== 768
+== 773
 -- truncate_limit: 100
 -- another case requiring nested PlaceHolderVars
 explain (verbose, costs off)
@@ -10013,7 +10084,7 @@ select * from
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (SELECT 0 AS val0) ss0 LEFT JOIN (SELECT 1 AS val) ss1..."
-== 769
+== 774
 -- truncate_limit: 100
 select * from
   (select 0 as val0) as ss0
@@ -10022,7 +10093,7 @@ select * from
 --
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ...) ss0 LEFT JOIN (SELECT ...) ss1 ON true LEFT JOIN LATERAL (SELECT ... W..."
-== 770
+== 775
 -- truncate_limit: 100
 -- case that breaks the old ph_may_need optimization
 explain (verbose, costs off)
@@ -10056,7 +10127,7 @@ FILTER: schema="" table="" column="f1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT c.*, a.*, ss1.q1, ss2.q1, ss3.* FROM int8_tbl c LEFT JOIN (in..."
-== 771
+== 776
 -- truncate_limit: 100
 -- check processing of postponed quals (bug #9041)
 explain (verbose, costs off)
@@ -10071,7 +10142,7 @@ FILTER: schema="" table="x" column="x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (SELECT 1 AS x OFFSET 0) x CROSS JOIN (SELECT 2 AS y O..."
-== 772
+== 777
 -- truncate_limit: 100
 -- a new postponed-quals issue (bug #17768)
 explain (costs off)
@@ -10092,7 +10163,7 @@ ALIAS: "t5"="int4_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM int4_tbl t1, LATERAL (SELECT * FROM int4_tbl t2 JOIN int4_tbl t..."
-== 773
+== 778
 -- truncate_limit: 100
 -- check dummy rels with lateral references (bug #15694)
 explain (verbose, costs off)
@@ -10105,7 +10176,7 @@ ALIAS: "i8"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl i8 LEFT JOIN LATERAL (SELECT *, i8.q2 FROM in..."
-== 774
+== 779
 -- truncate_limit: 100
 explain (verbose, costs off)
 select * from int8_tbl i8 left join lateral
@@ -10120,7 +10191,7 @@ ALIAS: "i8"="int8_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM int8_tbl i8 LEFT JOIN LATERAL (SELECT *, i8.q2 FROM in..."
-== 775
+== 780
 -- truncate_limit: 100
 -- check handling of nested appendrels inside LATERAL
 select * from
@@ -10134,7 +10205,7 @@ select * from
 --
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (SELECT ... UNION ALL SELECT ...) q1 CROSS JOIN LATERAL (SELECT * FROM (SELECT ... ..."
-== 776
+== 781
 -- truncate_limit: 100
 -- check the number of columns specified
 SELECT * FROM (int8_tbl i cross join int4_tbl j) ss(a,b,c,d)
@@ -10145,7 +10216,7 @@ ALIAS: "i"="int8_tbl"
 ALIAS: "j"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (int8_tbl i CROSS JOIN int4_tbl j ) ss(a, b, c, d)"
-== 777
+== 782
 -- truncate_limit: 100
 -- check we don't try to do a unique-ified semijoin with LATERAL
 explain (verbose, costs off)
@@ -10163,7 +10234,7 @@ FILTER: schema="" table="v" column="x"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (VALUES (0, 9998), (1, 1000)) v(id, x), LATERAL (SELEC..."
-== 778
+== 783
 -- truncate_limit: 100
 select * from
   (values (0,9998), (1,1000)) v(id,x),
@@ -10178,7 +10249,7 @@ FILTER: schema="" table="" column="unique2"
 FILTER: schema="" table="v" column="x"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (VALUES (0, 9998), (1, 1000)) v(id, x), LATERAL (SELECT f1 FROM int4_tbl WHERE ...) ss"
-== 779
+== 784
 -- truncate_limit: 100
 -- check proper extParam/allParam handling (this isn't exactly a LATERAL issue,
 -- but we can make the test case much more compact with LATERAL)
@@ -10208,7 +10279,7 @@ FILTER: schema="" table="" column="q2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM (VALUES (0), (1)) v(id), LATERAL (SELECT * FROM int8_t..."
-== 780
+== 785
 -- truncate_limit: 100
 select * from (values (0), (1)) v(id),
 lateral (select * from int8_tbl t1,
@@ -10234,7 +10305,7 @@ FILTER: schema="" table="" column="q1"
 FILTER: schema="" table="" column="q2"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM (VALUES (...)) v(id), LATERAL (SELECT * FROM int8_tbl t1, LATERAL (SELECT * FROM (S..."
-== 781
+== 786
 -- truncate_limit: 100
 -- test some error cases where LATERAL should have been used but wasn't
 select f1,g from int4_tbl a, (select f1 as g) ss
@@ -10243,7 +10314,7 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 ALIAS: "a"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT f1, g FROM int4_tbl a, (SELECT f1 AS g) ss"
-== 782
+== 787
 -- truncate_limit: 100
 select f1,g from int4_tbl a, (select a.f1 as g) ss
 --
@@ -10251,7 +10322,7 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 ALIAS: "a"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT f1, g FROM int4_tbl a, (SELECT a.f1 AS g) ss"
-== 783
+== 788
 -- truncate_limit: 100
 select f1,g from int4_tbl a cross join (select f1 as g) ss
 --
@@ -10259,7 +10330,7 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 ALIAS: "a"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT f1, g FROM int4_tbl a CROSS JOIN (SELECT f1 AS g) ss"
-== 784
+== 789
 -- truncate_limit: 100
 select f1,g from int4_tbl a cross join (select a.f1 as g) ss
 --
@@ -10267,7 +10338,7 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 ALIAS: "a"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT f1, g FROM int4_tbl a CROSS JOIN (SELECT a.f1 AS g) ss"
-== 785
+== 790
 -- truncate_limit: 100
 -- SQL:2008 says the left table is in scope but illegal to access here
 select f1,g from int4_tbl a right join lateral generate_series(0, a.f1) g on true
@@ -10277,7 +10348,7 @@ ALIAS: "a"="int4_tbl"
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT f1, g FROM int4_tbl a RIGHT JOIN LATERAL generate_series(0, a.f1) g ON true"
-== 786
+== 791
 -- truncate_limit: 100
 select f1,g from int4_tbl a full join lateral generate_series(0, a.f1) g on true
 --
@@ -10286,7 +10357,7 @@ ALIAS: "a"="int4_tbl"
 FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT f1, g FROM int4_tbl a FULL JOIN LATERAL generate_series(0, a.f1) g ON true"
-== 787
+== 792
 -- truncate_limit: 100
 -- check we complain about ambiguous table references
 select * from
@@ -10297,7 +10368,7 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 ALIAS: "x"="int4_tbl"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM int8_tbl x CROSS JOIN (int4_tbl x CROSS JOIN LATERAL (SELECT x.f1) ss)"
-== 788
+== 793
 -- truncate_limit: 100
 -- LATERAL can be used to put an aggregate into the FROM clause of its query
 select 1 from tenk1 a, lateral (select max(a.unique1) from int4_tbl b) ss
@@ -10309,7 +10380,7 @@ ALIAS: "b"="int4_tbl"
 FUNCTION: name="max" function="max" schema="" ctx=Call
 STMT: SelectStmt
 TRUNCATED: "SELECT 1 FROM tenk1 a, LATERAL (SELECT max(a.unique1) FROM int4_tbl b) ss"
-== 789
+== 794
 -- truncate_limit: 100
 -- check behavior of LATERAL in UPDATE/DELETE
 
@@ -10320,7 +10391,7 @@ TABLE: name="int4_tbl" schema="" table="int4_tbl" ctx=Select
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TEMPORARY TABLE xx1 AS SELECT f1 AS x1, - f1 AS x2 FROM int4_tbl"
-== 790
+== 795
 -- truncate_limit: 100
 -- error, can't do this:
 update xx1 set x2 = f1 from (select * from int4_tbl where f1 = x1) ss
@@ -10332,7 +10403,7 @@ FILTER: schema="" table="" column="x1"
 STMT: UpdateStmt
 STMT: SelectStmt
 TRUNCATED: "UPDATE xx1 SET x2 = f1 FROM (SELECT * FROM int4_tbl WHERE f1 = x1) ss"
-== 791
+== 796
 -- truncate_limit: 100
 update xx1 set x2 = f1 from (select * from int4_tbl where f1 = xx1.x1) ss
 --
@@ -10343,7 +10414,7 @@ FILTER: schema="" table="xx1" column="x1"
 STMT: UpdateStmt
 STMT: SelectStmt
 TRUNCATED: "UPDATE xx1 SET x2 = f1 FROM (SELECT * FROM int4_tbl WHERE f1 = xx1.x1) ss"
-== 792
+== 797
 -- truncate_limit: 100
 -- can't do it even with LATERAL:
 update xx1 set x2 = f1 from lateral (select * from int4_tbl where f1 = x1) ss
@@ -10355,7 +10426,7 @@ FILTER: schema="" table="" column="x1"
 STMT: UpdateStmt
 STMT: SelectStmt
 TRUNCATED: "UPDATE xx1 SET x2 = f1 FROM LATERAL (SELECT * FROM int4_tbl WHERE f1 = x1) ss"
-== 793
+== 798
 -- truncate_limit: 100
 -- we might in future allow something like this, but for now it's an error:
 update xx1 set x2 = f1 from xx1, lateral (select * from int4_tbl where f1 = x1) ss
@@ -10368,7 +10439,7 @@ FILTER: schema="" table="" column="x1"
 STMT: UpdateStmt
 STMT: SelectStmt
 TRUNCATED: "UPDATE xx1 SET x2 = f1 FROM xx1, LATERAL (SELECT * FROM int4_tbl WHERE f1 = x1) ss"
-== 794
+== 799
 -- truncate_limit: 100
 -- also errors:
 delete from xx1 using (select * from int4_tbl where f1 = x1) ss
@@ -10380,7 +10451,7 @@ FILTER: schema="" table="" column="x1"
 STMT: DeleteStmt
 STMT: SelectStmt
 TRUNCATED: "DELETE FROM xx1 USING (SELECT * FROM int4_tbl WHERE f1 = x1) ss"
-== 795
+== 800
 -- truncate_limit: 100
 delete from xx1 using (select * from int4_tbl where f1 = xx1.x1) ss
 --
@@ -10391,7 +10462,7 @@ FILTER: schema="" table="xx1" column="x1"
 STMT: DeleteStmt
 STMT: SelectStmt
 TRUNCATED: "DELETE FROM xx1 USING (SELECT * FROM int4_tbl WHERE f1 = xx1.x1) ss"
-== 796
+== 801
 -- truncate_limit: 100
 delete from xx1 using lateral (select * from int4_tbl where f1 = x1) ss
 --
@@ -10402,7 +10473,7 @@ FILTER: schema="" table="" column="x1"
 STMT: DeleteStmt
 STMT: SelectStmt
 TRUNCATED: "DELETE FROM xx1 USING LATERAL (SELECT * FROM int4_tbl WHERE f1 = x1) ss"
-== 797
+== 802
 -- truncate_limit: 100
 |--
 -- test LATERAL reference propagation down a multi-level inheritance hierarchy
@@ -10413,28 +10484,28 @@ create table join_pt1 (a int, b int, c varchar) partition by range(a)
 TABLE: name="join_pt1" schema="" table="join_pt1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE join_pt1 (a int, b int, c varchar) PARTITION BY RANGE (a)"
-== 798
+== 803
 -- truncate_limit: 100
 create table join_pt1p1 partition of join_pt1 for values from (0) to (100) partition by range(b)
 --
 TABLE: name="join_pt1p1" schema="" table="join_pt1p1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE join_pt1p1 PARTITION OF join_pt1 FOR VALUES FROM (0) TO (100) PARTITION BY RANGE (b)"
-== 799
+== 804
 -- truncate_limit: 100
 create table join_pt1p2 partition of join_pt1 for values from (100) to (200)
 --
 TABLE: name="join_pt1p2" schema="" table="join_pt1p2" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE join_pt1p2 PARTITION OF join_pt1 FOR VALUES FROM (100) TO (200)"
-== 800
+== 805
 -- truncate_limit: 100
 create table join_pt1p1p1 partition of join_pt1p1 for values from (0) to (100)
 --
 TABLE: name="join_pt1p1p1" schema="" table="join_pt1p1p1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE join_pt1p1p1 PARTITION OF join_pt1p1 FOR VALUES FROM (0) TO (100)"
-== 801
+== 806
 -- truncate_limit: 100
 insert into join_pt1 values (1, 1, 'x'), (101, 101, 'y')
 --
@@ -10442,14 +10513,14 @@ TABLE: name="join_pt1" schema="" table="join_pt1" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO join_pt1 VALUES (1, 1, 'x'), (101, 101, 'y')"
-== 802
+== 807
 -- truncate_limit: 100
 create table join_ut1 (a int, b int, c varchar)
 --
 TABLE: name="join_ut1" schema="" table="join_ut1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE join_ut1 (a int, b int, c varchar)"
-== 803
+== 808
 -- truncate_limit: 100
 insert into join_ut1 values (101, 101, 'y'), (2, 2, 'z')
 --
@@ -10457,7 +10528,7 @@ TABLE: name="join_ut1" schema="" table="join_ut1" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO join_ut1 VALUES (101, 101, 'y'), (2, 2, 'z')"
-== 804
+== 809
 -- truncate_limit: 100
 explain (verbose, costs off)
 select t1.b, ss.phv from join_ut1 t1 left join lateral
@@ -10474,7 +10545,7 @@ ALIAS: "t3"="join_ut1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.b, ss.phv FROM join_ut1 t1 LEFT JOIN LATERAL (SELECT t2.a ..."
-== 805
+== 810
 -- truncate_limit: 100
 select t1.b, ss.phv from join_ut1 t1 left join lateral
               (select t2.a as t2a, t3.a t3a, least(t1.a, t2.a, t3.a) phv
@@ -10489,21 +10560,21 @@ ALIAS: "t2"="join_pt1"
 ALIAS: "t3"="join_ut1"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM join_ut1 t1 LEFT JOIN LATERAL (SELECT ... FROM join_pt1 t2 JOIN join_ut1 t3 ON t2..."
-== 806
+== 811
 -- truncate_limit: 100
 drop table join_pt1
 --
 TABLE: name="join_pt1" schema="" table="join_pt1" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE join_pt1"
-== 807
+== 812
 -- truncate_limit: 100
 drop table join_ut1
 --
 TABLE: name="join_ut1" schema="" table="join_ut1" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE join_ut1"
-== 808
+== 813
 -- truncate_limit: 100
 |--
 -- test estimation behavior with multi-column foreign key and constant qual
@@ -10513,14 +10584,14 @@ begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 809
+== 814
 -- truncate_limit: 100
 create table fkest (x integer, x10 integer, x10b integer, x100 integer)
 --
 TABLE: name="fkest" schema="" table="fkest" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE fkest (x int, x10 int, x10b int, x100 int)"
-== 810
+== 815
 -- truncate_limit: 100
 insert into fkest select x, x/10, x/10, x/100 from generate_series(1,1000) x
 --
@@ -10529,21 +10600,21 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO fkest SELECT x, x / 10, x / 10, x / 100 FROM generate_series(1, 1000) x"
-== 811
+== 816
 -- truncate_limit: 100
 create unique index on fkest(x, x10, x100)
 --
 TABLE: name="fkest" schema="" table="fkest" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX ON fkest USING btree (x, x10, x100)"
-== 812
+== 817
 -- truncate_limit: 100
 analyze fkest
 --
 TABLE: name="fkest" schema="" table="fkest" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE fkest"
-== 813
+== 818
 -- truncate_limit: 100
 explain (costs off)
 select * from fkest f1
@@ -10561,7 +10632,7 @@ FILTER: schema="" table="f1" column="x100"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM fkest f1 JOIN fkest f2 ON f1.x = f2.x AND f1.x10 = f2.x10b AND ..."
-== 814
+== 819
 -- truncate_limit: 100
 alter table fkest add constraint fk
   foreign key (x, x10b, x100) references fkest (x, x10, x100)
@@ -10569,7 +10640,7 @@ alter table fkest add constraint fk
 TABLE: name="fkest" schema="" table="fkest" ctx=DDL
 STMT: AlterTableStmt
 TRUNCATED: "ALTER TABLE fkest ADD CONSTRAINT fk FOREIGN KEY (x, x10b, x100) REFERENCES fkest (x, x10, x100)"
-== 815
+== 820
 -- truncate_limit: 100
 explain (costs off)
 select * from fkest f1
@@ -10587,13 +10658,13 @@ FILTER: schema="" table="f1" column="x100"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM fkest f1 JOIN fkest f2 ON f1.x = f2.x AND f1.x10 = f2.x10b AND ..."
-== 816
+== 821
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 817
+== 822
 -- truncate_limit: 100
 |--
 -- test that foreign key join estimation performs sanely for outer joins
@@ -10603,21 +10674,21 @@ begin
 --
 STMT: TransactionStmt
 TRUNCATED: "BEGIN"
-== 818
+== 823
 -- truncate_limit: 100
 create table fkest (a int, b int, c int unique, primary key(a,b))
 --
 TABLE: name="fkest" schema="" table="fkest" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE fkest (a int, b int, c int UNIQUE, PRIMARY KEY (a, b))"
-== 819
+== 824
 -- truncate_limit: 100
 create table fkest1 (a int, b int, primary key(a,b))
 --
 TABLE: name="fkest1" schema="" table="fkest1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE fkest1 (a int, b int, PRIMARY KEY (a, b))"
-== 820
+== 825
 -- truncate_limit: 100
 insert into fkest select x/10, x%10, x from generate_series(1,1000) x
 --
@@ -10626,7 +10697,7 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO fkest SELECT x / 10, x % 10, x FROM generate_series(1, 1000) x"
-== 821
+== 826
 -- truncate_limit: 100
 insert into fkest1 select x/10, x%10 from generate_series(1,1000) x
 --
@@ -10635,7 +10706,7 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO fkest1 SELECT x / 10, x % 10 FROM generate_series(1, 1000) x"
-== 822
+== 827
 -- truncate_limit: 100
 alter table fkest1
   add constraint fkest1_a_b_fkey foreign key (a,b) references fkest
@@ -10643,21 +10714,21 @@ alter table fkest1
 TABLE: name="fkest1" schema="" table="fkest1" ctx=DDL
 STMT: AlterTableStmt
 TRUNCATED: "ALTER TABLE fkest1 ADD CONSTRAINT fkest1_a_b_fkey FOREIGN KEY (a, b) REFERENCES fkest"
-== 823
+== 828
 -- truncate_limit: 100
 analyze fkest
 --
 TABLE: name="fkest" schema="" table="fkest" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE fkest"
-== 824
+== 829
 -- truncate_limit: 100
 analyze fkest1
 --
 TABLE: name="fkest1" schema="" table="fkest1" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE fkest1"
-== 825
+== 830
 -- truncate_limit: 100
 explain (costs off)
 select *
@@ -10679,13 +10750,13 @@ FILTER: schema="" table="f" column="c"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM fkest f LEFT JOIN fkest1 f1 ON f.a = f1.a AND f.b = f1.b LEFT J..."
-== 826
+== 831
 -- truncate_limit: 100
 rollback
 --
 STMT: TransactionStmt
 TRUNCATED: "ROLLBACK"
-== 827
+== 832
 -- truncate_limit: 100
 |--
 -- test planner's ability to mark joins as unique
@@ -10696,21 +10767,21 @@ create table j1 (id int primary key)
 TABLE: name="j1" schema="" table="j1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE j1 (id int PRIMARY KEY)"
-== 828
+== 833
 -- truncate_limit: 100
 create table j2 (id int primary key)
 --
 TABLE: name="j2" schema="" table="j2" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE j2 (id int PRIMARY KEY)"
-== 829
+== 834
 -- truncate_limit: 100
 create table j3 (id int)
 --
 TABLE: name="j3" schema="" table="j3" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE j3 (id int)"
-== 830
+== 835
 -- truncate_limit: 100
 insert into j1 values(1),(2),(3)
 --
@@ -10718,7 +10789,7 @@ TABLE: name="j1" schema="" table="j1" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO j1 VALUES (1), (2), (3)"
-== 831
+== 836
 -- truncate_limit: 100
 insert into j2 values(1),(2),(3)
 --
@@ -10726,7 +10797,7 @@ TABLE: name="j2" schema="" table="j2" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO j2 VALUES (1), (2), (3)"
-== 832
+== 837
 -- truncate_limit: 100
 insert into j3 values(1),(1)
 --
@@ -10734,28 +10805,28 @@ TABLE: name="j3" schema="" table="j3" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO j3 VALUES (1), (1)"
-== 833
+== 838
 -- truncate_limit: 100
 analyze j1
 --
 TABLE: name="j1" schema="" table="j1" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE j1"
-== 834
+== 839
 -- truncate_limit: 100
 analyze j2
 --
 TABLE: name="j2" schema="" table="j2" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE j2"
-== 835
+== 840
 -- truncate_limit: 100
 analyze j3
 --
 TABLE: name="j3" schema="" table="j3" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE j3"
-== 836
+== 841
 -- truncate_limit: 100
 -- ensure join is properly marked as unique
 explain (verbose, costs off)
@@ -10766,7 +10837,7 @@ TABLE: name="j2" schema="" table="j2" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id = j2.id"
-== 837
+== 842
 -- truncate_limit: 100
 -- ensure join is not unique when not an equi-join
 explain (verbose, costs off)
@@ -10777,7 +10848,7 @@ TABLE: name="j2" schema="" table="j2" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id > j2.id"
-== 838
+== 843
 -- truncate_limit: 100
 -- ensure non-unique rel is not chosen as inner
 explain (verbose, costs off)
@@ -10788,7 +10859,7 @@ TABLE: name="j3" schema="" table="j3" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j3 ON j1.id = j3.id"
-== 839
+== 844
 -- truncate_limit: 100
 -- ensure left join is marked as unique
 explain (verbose, costs off)
@@ -10799,7 +10870,7 @@ TABLE: name="j2" schema="" table="j2" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 LEFT JOIN j2 ON j1.id = j2.id"
-== 840
+== 845
 -- truncate_limit: 100
 -- ensure right join is marked as unique
 explain (verbose, costs off)
@@ -10810,7 +10881,7 @@ TABLE: name="j2" schema="" table="j2" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 RIGHT JOIN j2 ON j1.id = j2.id"
-== 841
+== 846
 -- truncate_limit: 100
 -- ensure full join is marked as unique
 explain (verbose, costs off)
@@ -10821,7 +10892,7 @@ TABLE: name="j2" schema="" table="j2" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 FULL JOIN j2 ON j1.id = j2.id"
-== 842
+== 847
 -- truncate_limit: 100
 -- a clauseless (cross) join can't be unique
 explain (verbose, costs off)
@@ -10832,7 +10903,7 @@ TABLE: name="j2" schema="" table="j2" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 CROSS JOIN j2"
-== 843
+== 848
 -- truncate_limit: 100
 -- ensure a natural join is marked as unique
 explain (verbose, costs off)
@@ -10843,7 +10914,7 @@ TABLE: name="j2" schema="" table="j2" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 NATURAL JOIN j2"
-== 844
+== 849
 -- truncate_limit: 100
 -- ensure a distinct clause allows the inner to become unique
 explain (verbose, costs off)
@@ -10855,7 +10926,7 @@ TABLE: name="j3" schema="" table="j3" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN (SELECT DISTINCT id FROM j3) j3 ON j1.id = j3.id"
-== 845
+== 850
 -- truncate_limit: 100
 -- ensure group by clause allows the inner to become unique
 explain (verbose, costs off)
@@ -10867,28 +10938,28 @@ TABLE: name="j3" schema="" table="j3" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN (SELECT id FROM j3 GROUP BY id) j3 ON j1.id = ..."
-== 846
+== 851
 -- truncate_limit: 100
 drop table j1
 --
 TABLE: name="j1" schema="" table="j1" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE j1"
-== 847
+== 852
 -- truncate_limit: 100
 drop table j2
 --
 TABLE: name="j2" schema="" table="j2" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE j2"
-== 848
+== 853
 -- truncate_limit: 100
 drop table j3
 --
 TABLE: name="j3" schema="" table="j3" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE j3"
-== 849
+== 854
 -- truncate_limit: 100
 -- test more complex permutations of unique joins
 
@@ -10897,21 +10968,21 @@ create table j1 (id1 int, id2 int, primary key(id1,id2))
 TABLE: name="j1" schema="" table="j1" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE j1 (id1 int, id2 int, PRIMARY KEY (id1, id2))"
-== 850
+== 855
 -- truncate_limit: 100
 create table j2 (id1 int, id2 int, primary key(id1,id2))
 --
 TABLE: name="j2" schema="" table="j2" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE j2 (id1 int, id2 int, PRIMARY KEY (id1, id2))"
-== 851
+== 856
 -- truncate_limit: 100
 create table j3 (id1 int, id2 int, primary key(id1,id2))
 --
 TABLE: name="j3" schema="" table="j3" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE j3 (id1 int, id2 int, PRIMARY KEY (id1, id2))"
-== 852
+== 857
 -- truncate_limit: 100
 insert into j1 values(1,1),(1,2)
 --
@@ -10919,7 +10990,7 @@ TABLE: name="j1" schema="" table="j1" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO j1 VALUES (1, 1), (1, 2)"
-== 853
+== 858
 -- truncate_limit: 100
 insert into j2 values(1,1)
 --
@@ -10927,7 +10998,7 @@ TABLE: name="j2" schema="" table="j2" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO j2 VALUES (1, 1)"
-== 854
+== 859
 -- truncate_limit: 100
 insert into j3 values(1,1)
 --
@@ -10935,28 +11006,28 @@ TABLE: name="j3" schema="" table="j3" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO j3 VALUES (1, 1)"
-== 855
+== 860
 -- truncate_limit: 100
 analyze j1
 --
 TABLE: name="j1" schema="" table="j1" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE j1"
-== 856
+== 861
 -- truncate_limit: 100
 analyze j2
 --
 TABLE: name="j2" schema="" table="j2" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE j2"
-== 857
+== 862
 -- truncate_limit: 100
 analyze j3
 --
 TABLE: name="j3" schema="" table="j3" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE j3"
-== 858
+== 863
 -- truncate_limit: 100
 -- ensure there's no unique join when not all columns which are part of the
 -- unique index are seen in the join clause
@@ -10969,7 +11040,7 @@ TABLE: name="j2" schema="" table="j2" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1"
-== 859
+== 864
 -- truncate_limit: 100
 -- ensure proper unique detection with multiple join quals
 explain (verbose, costs off)
@@ -10981,7 +11052,7 @@ TABLE: name="j2" schema="" table="j2" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2"
-== 860
+== 865
 -- truncate_limit: 100
 -- ensure we don't detect the join to be unique when quals are not part of the
 -- join condition
@@ -10995,7 +11066,7 @@ FILTER: schema="" table="j1" column="id2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 WHERE j1.id2 = 1"
-== 861
+== 866
 -- truncate_limit: 100
 -- as above, but for left joins.
 explain (verbose, costs off)
@@ -11008,14 +11079,14 @@ FILTER: schema="" table="j1" column="id2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 LEFT JOIN j2 ON j1.id1 = j2.id1 WHERE j1.id2 = 1"
-== 862
+== 867
 -- truncate_limit: 100
 create unique index j1_id2_idx on j1(id2) where id2 is not null
 --
 TABLE: name="j1" schema="" table="j1" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX j1_id2_idx ON j1 USING btree (id2) WHERE id2 IS NOT NULL"
-== 863
+== 868
 -- truncate_limit: 100
 -- ensure we don't use a partial unique index as unique proofs
 explain (verbose, costs off)
@@ -11027,13 +11098,13 @@ TABLE: name="j2" schema="" table="j2" ctx=Select
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id2 = j2.id2"
-== 864
+== 869
 -- truncate_limit: 100
 drop index j1_id2_idx
 --
 STMT: DropStmt
 TRUNCATED: "DROP INDEX j1_id2_idx"
-== 865
+== 870
 -- truncate_limit: 100
 -- validate logic in merge joins which skips mark and restore.
 -- it should only do this if all quals which were used to detect the unique
@@ -11042,34 +11113,34 @@ set enable_nestloop to 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_nestloop TO 0"
-== 866
+== 871
 -- truncate_limit: 100
 set enable_hashjoin to 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_hashjoin TO 0"
-== 867
+== 872
 -- truncate_limit: 100
 set enable_sort to 0
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_sort TO 0"
-== 868
+== 873
 -- truncate_limit: 100
 -- create indexes that will be preferred over the PKs to perform the join
 create index j1_id1_idx on j1 (id1) where id1 % 1000 = 1
 --
 TABLE: name="j1" schema="" table="j1" ctx=DDL
 STMT: IndexStmt
-TRUNCATED: "CREATE INDEX j1_id1_idx ON j1 USING btree (id1) WHERE (id1 % 1000) = 1"
-== 869
+TRUNCATED: "CREATE INDEX j1_id1_idx ON j1 USING btree (id1) WHERE id1 % 1000 = 1"
+== 874
 -- truncate_limit: 100
 create index j2_id1_idx on j2 (id1) where id1 % 1000 = 1
 --
 TABLE: name="j2" schema="" table="j2" ctx=DDL
 STMT: IndexStmt
-TRUNCATED: "CREATE INDEX j2_id1_idx ON j2 USING btree (id1) WHERE (id1 % 1000) = 1"
-== 870
+TRUNCATED: "CREATE INDEX j2_id1_idx ON j2 USING btree (id1) WHERE id1 % 1000 = 1"
+== 875
 -- truncate_limit: 100
 -- need an additional row in j2, if we want j2_id1_idx to be preferred
 insert into j2 values(1,2)
@@ -11078,14 +11149,14 @@ TABLE: name="j2" schema="" table="j2" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO j2 VALUES (1, 2)"
-== 871
+== 876
 -- truncate_limit: 100
 analyze j2
 --
 TABLE: name="j2" schema="" table="j2" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE j2"
-== 872
+== 877
 -- truncate_limit: 100
 explain (costs off) select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
@@ -11097,8 +11168,8 @@ FILTER: schema="" table="j1" column="id1"
 FILTER: schema="" table="j2" column="id1"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE (j1.id1..."
-== 873
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE j1.id1 ..."
+== 878
 -- truncate_limit: 100
 select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
@@ -11110,7 +11181,7 @@ FILTER: schema="" table="j1" column="id1"
 FILTER: schema="" table="j2" column="id1"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE ..."
-== 874
+== 879
 -- truncate_limit: 100
 -- Exercise array keys mark/restore B-Tree code
 explain (costs off) select * from j1
@@ -11124,8 +11195,8 @@ FILTER: schema="" table="j2" column="id1"
 FILTER: schema="" table="j2" column="id1"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE (j1.id1..."
-== 875
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE j1.id1 ..."
+== 880
 -- truncate_limit: 100
 select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
@@ -11138,7 +11209,7 @@ FILTER: schema="" table="j2" column="id1"
 FILTER: schema="" table="j2" column="id1"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE ..."
-== 876
+== 881
 -- truncate_limit: 100
 -- Exercise array keys "find extreme element" B-Tree code
 explain (costs off) select * from j1
@@ -11152,8 +11223,8 @@ FILTER: schema="" table="j2" column="id1"
 FILTER: schema="" table="j2" column="id1"
 STMT: ExplainStmt
 STMT: SelectStmt
-TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE (j1.id1..."
-== 877
+TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE j1.id1 ..."
+== 882
 -- truncate_limit: 100
 select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
@@ -11166,46 +11237,46 @@ FILTER: schema="" table="j2" column="id1"
 FILTER: schema="" table="j2" column="id1"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM j1 JOIN j2 ON j1.id1 = j2.id1 AND j1.id2 = j2.id2 WHERE ..."
-== 878
+== 883
 -- truncate_limit: 100
 reset enable_nestloop
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_nestloop"
-== 879
+== 884
 -- truncate_limit: 100
 reset enable_hashjoin
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_hashjoin"
-== 880
+== 885
 -- truncate_limit: 100
 reset enable_sort
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_sort"
-== 881
+== 886
 -- truncate_limit: 100
 drop table j1
 --
 TABLE: name="j1" schema="" table="j1" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE j1"
-== 882
+== 887
 -- truncate_limit: 100
 drop table j2
 --
 TABLE: name="j2" schema="" table="j2" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE j2"
-== 883
+== 888
 -- truncate_limit: 100
 drop table j3
 --
 TABLE: name="j3" schema="" table="j3" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE j3"
-== 884
+== 889
 -- truncate_limit: 100
 -- check that semijoin inner is not seen as unique for a portion of the outerrel
 explain (verbose, costs off)
@@ -11228,7 +11299,7 @@ FILTER: schema="" table="t2" column="hundred"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.unique1, t2.hundred FROM onek t1, tenk1 t2 WHERE EXISTS (S..."
-== 885
+== 890
 -- truncate_limit: 100
 -- ... unless it actually is unique
 create table j3 as select unique1, tenthous from onek
@@ -11238,21 +11309,21 @@ TABLE: name="onek" schema="" table="onek" ctx=Select
 STMT: CreateTableAsStmt
 STMT: SelectStmt
 TRUNCATED: "CREATE TABLE j3 AS SELECT unique1, tenthous FROM onek"
-== 886
+== 891
 -- truncate_limit: 100
 vacuum analyze j3
 --
 TABLE: name="j3" schema="" table="j3" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "VACUUM (ANALYZE) j3"
-== 887
+== 892
 -- truncate_limit: 100
 create unique index on j3(unique1, tenthous)
 --
 TABLE: name="j3" schema="" table="j3" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE UNIQUE INDEX ON j3 USING btree (unique1, tenthous)"
-== 888
+== 893
 -- truncate_limit: 100
 explain (verbose, costs off)
 select t1.unique1, t2.hundred
@@ -11273,14 +11344,14 @@ FILTER: schema="" table="t2" column="hundred"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (VERBOSE, COSTS OFF) SELECT t1.unique1, t2.hundred FROM onek t1, tenk1 t2 WHERE EXISTS (S..."
-== 889
+== 894
 -- truncate_limit: 100
 drop table j3
 --
 TABLE: name="j3" schema="" table="j3" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE j3"
-== 890
+== 895
 -- truncate_limit: 100
 -- Exercise the "skip fetch" Bitmap Heap Scan optimization when candidate
 -- tuples are discarded. This may occur when:
@@ -11297,7 +11368,7 @@ CREATE TEMP TABLE skip_fetch (a INT, b INT) WITH (fillfactor=10)
 TABLE: name="skip_fetch" schema="" table="skip_fetch" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE skip_fetch (a int, b int) WITH (fillfactor=10)"
-== 891
+== 896
 -- truncate_limit: 100
 INSERT INTO skip_fetch SELECT i % 3, i FROM generate_series(0,30) i
 --
@@ -11306,33 +11377,33 @@ FUNCTION: name="generate_series" function="generate_series" schema="" ctx=Call
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO skip_fetch SELECT i % 3, i FROM generate_series(0, 30) i"
-== 892
+== 897
 -- truncate_limit: 100
 CREATE INDEX ON skip_fetch(a)
 --
 TABLE: name="skip_fetch" schema="" table="skip_fetch" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE INDEX ON skip_fetch USING btree (a)"
-== 893
+== 898
 -- truncate_limit: 100
 VACUUM (ANALYZE) skip_fetch
 --
 TABLE: name="skip_fetch" schema="" table="skip_fetch" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "VACUUM (ANALYZE) skip_fetch"
-== 894
+== 899
 -- truncate_limit: 100
 SET enable_indexonlyscan = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_indexonlyscan TO OFF"
-== 895
+== 900
 -- truncate_limit: 100
 SET enable_seqscan = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_seqscan TO OFF"
-== 896
+== 901
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a IS NULL
@@ -11345,7 +11416,7 @@ FILTER: schema="" table="t2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a..."
-== 897
+== 902
 -- truncate_limit: 100
 SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a IS NULL
 --
@@ -11356,39 +11427,39 @@ ALIAS: "t2"="skip_fetch"
 FILTER: schema="" table="t2" column="a"
 STMT: SelectStmt
 TRUNCATED: "SELECT t1.a FROM skip_fetch t1 LEFT JOIN skip_fetch t2 ON t2.a = 1 WHERE t2.a IS NULL"
-== 898
+== 903
 -- truncate_limit: 100
 RESET enable_indexonlyscan
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_indexonlyscan"
-== 899
+== 904
 -- truncate_limit: 100
 RESET enable_seqscan
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_seqscan"
-== 900
+== 905
 -- truncate_limit: 100
 -- Test BitmapHeapScan with a rescan releases resources correctly
 SET enable_seqscan = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_seqscan TO OFF"
-== 901
+== 906
 -- truncate_limit: 100
 SET enable_indexscan = off
 --
 STMT: VariableSetStmt
 TRUNCATED: "SET enable_indexscan TO OFF"
-== 902
+== 907
 -- truncate_limit: 100
 CREATE TEMP TABLE rescan_bhs (a INT)
 --
 TABLE: name="rescan_bhs" schema="" table="rescan_bhs" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TEMPORARY TABLE rescan_bhs (a int)"
-== 903
+== 908
 -- truncate_limit: 100
 INSERT INTO rescan_bhs VALUES (1), (2)
 --
@@ -11396,14 +11467,14 @@ TABLE: name="rescan_bhs" schema="" table="rescan_bhs" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO rescan_bhs VALUES (1), (2)"
-== 904
+== 909
 -- truncate_limit: 100
 CREATE INDEX ON rescan_bhs (a)
 --
 TABLE: name="rescan_bhs" schema="" table="rescan_bhs" ctx=DDL
 STMT: IndexStmt
 TRUNCATED: "CREATE INDEX ON rescan_bhs USING btree (a)"
-== 905
+== 910
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT * FROM rescan_bhs t1 LEFT JOIN rescan_bhs t2 ON t1.a IN
@@ -11419,7 +11490,7 @@ FILTER: schema="" table="t2" column="a"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT * FROM rescan_bhs t1 LEFT JOIN rescan_bhs t2 ON t1.a IN (SELECT a FROM..."
-== 906
+== 911
 -- truncate_limit: 100
 SELECT * FROM rescan_bhs t1 LEFT JOIN rescan_bhs t2 ON t1.a IN
   (SELECT a FROM rescan_bhs t3 WHERE t2.a > 1)
@@ -11433,19 +11504,19 @@ ALIAS: "t3"="rescan_bhs"
 FILTER: schema="" table="t2" column="a"
 STMT: SelectStmt
 TRUNCATED: "SELECT * FROM rescan_bhs t1 LEFT JOIN rescan_bhs t2 ON t1.a IN (SELECT a FROM rescan_bhs t3 WHERE..."
-== 907
+== 912
 -- truncate_limit: 100
 RESET enable_seqscan
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_seqscan"
-== 908
+== 913
 -- truncate_limit: 100
 RESET enable_indexscan
 --
 STMT: VariableSetStmt
 TRUNCATED: "RESET enable_indexscan"
-== 909
+== 914
 -- truncate_limit: 100
 -- Test that we do not account for nullingrels when looking up statistics
 CREATE TABLE group_tbl (a INT, b INT)
@@ -11453,7 +11524,7 @@ CREATE TABLE group_tbl (a INT, b INT)
 TABLE: name="group_tbl" schema="" table="group_tbl" ctx=DDL
 STMT: CreateStmt
 TRUNCATED: "CREATE TABLE group_tbl (a int, b int)"
-== 910
+== 915
 -- truncate_limit: 100
 INSERT INTO group_tbl SELECT 1, 1
 --
@@ -11461,20 +11532,20 @@ TABLE: name="group_tbl" schema="" table="group_tbl" ctx=DML
 STMT: InsertStmt
 STMT: SelectStmt
 TRUNCATED: "INSERT INTO group_tbl SELECT 1, 1"
-== 911
+== 916
 -- truncate_limit: 100
 CREATE STATISTICS group_tbl_stat (ndistinct) ON a, b FROM group_tbl
 --
 STMT: CreateStatsStmt
 TRUNCATED: "CREATE STATISTICS group_tbl_stat (ndistinct) ON a, b FROM group_tbl"
-== 912
+== 917
 -- truncate_limit: 100
 ANALYZE group_tbl
 --
 TABLE: name="group_tbl" schema="" table="group_tbl" ctx=DDL
 STMT: VacuumStmt
 TRUNCATED: "ANALYZE group_tbl"
-== 913
+== 918
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT 1 FROM group_tbl t1
@@ -11488,14 +11559,14 @@ ALIAS: "t2"="group_tbl"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT 1 FROM group_tbl t1 LEFT JOIN (SELECT a AS c1, COALESCE(a) AS c2 FROM ..."
-== 914
+== 919
 -- truncate_limit: 100
 DROP TABLE group_tbl
 --
 TABLE: name="group_tbl" schema="" table="group_tbl" ctx=DDL
 STMT: DropStmt
 TRUNCATED: "DROP TABLE group_tbl"
-== 915
+== 920
 -- truncate_limit: 100
 -- Test that we ignore PlaceHolderVars when looking up statistics
 EXPLAIN (COSTS OFF)
@@ -11513,7 +11584,7 @@ FILTER: schema="" table="t1" column="unique1"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT t1.unique1 FROM tenk1 t1 LEFT JOIN (SELECT *, 42 AS phv FROM tenk1 t2)..."
-== 916
+== 921
 -- truncate_limit: 100
 SELECT t1.unique1 FROM tenk1 t1 LEFT JOIN
   (SELECT *, 42 AS phv FROM tenk1 t2) ss ON t1.unique2 = ss.unique2
@@ -11528,7 +11599,7 @@ FILTER: schema="" table="ss" column="phv"
 FILTER: schema="" table="t1" column="unique1"
 STMT: SelectStmt
 TRUNCATED: "SELECT ... FROM tenk1 t1 LEFT JOIN (SELECT ... FROM tenk1 t2) ss ON t1.unique2 = ss.unique2 WHERE..."
-== 917
+== 922
 -- truncate_limit: 100
 |--
 -- Test for a nested loop join involving index scan, transforming OR-clauses
@@ -11553,7 +11624,7 @@ FILTER: schema="" table="t1" column="unique2"
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM tenk1 t1, tenk1 t2 WHERE t2.thousand = t1.tenthous OR t2..."
-== 918
+== 923
 -- truncate_limit: 100
 SELECT COUNT(*) FROM tenk1 t1, tenk1 t2
 WHERE t2.thousand = t1.tenthous OR t2.thousand = t1.unique1 OR t2.thousand = t1.unique2
@@ -11571,7 +11642,7 @@ FILTER: schema="" table="t2" column="thousand"
 FILTER: schema="" table="t1" column="unique2"
 STMT: SelectStmt
 TRUNCATED: "SELECT count(*) FROM tenk1 t1, tenk1 t2 WHERE ..."
-== 919
+== 924
 -- truncate_limit: 100
 EXPLAIN (COSTS OFF)
 SELECT COUNT(*) FROM onek t1 LEFT JOIN tenk1 t2
@@ -11585,7 +11656,7 @@ FUNCTION: name="count" function="count" schema="" ctx=Call
 STMT: ExplainStmt
 STMT: SelectStmt
 TRUNCATED: "EXPLAIN (COSTS OFF) SELECT count(*) FROM onek t1 LEFT JOIN tenk1 t2 ON t2.thousand = t1.tenthous ..."
-== 920
+== 925
 -- truncate_limit: 100
 SELECT COUNT(*) FROM onek t1 LEFT JOIN tenk1 t2
     ON (t2.thousand = t1.tenthous OR t2.thousand = t1.thousand)

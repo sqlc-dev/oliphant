@@ -362,7 +362,7 @@ static Node *makeRecursiveViewSelect(char *relname, List *aliases, Node *query);
 %type <str>		opt_in_database
 
 %type <str>		parameter_name
-%type <list>	OptSchemaEltList parameter_name_list
+%type <list>	OptSchemaEltList parameter_name_list dotted_colid_list
 
 %type <chr>		am_type
 
@@ -576,7 +576,7 @@ static Node *makeRecursiveViewSelect(char *relname, List *aliases, Node *query);
 %type <boolean> opt_varying opt_timezone opt_no_inherit
 
 %type <ival>	Iconst SignedIconst
-%type <str>		Sconst comment_text notify_payload
+%type <str>		Sconst comment_text
 %type <str>		RoleId opt_boolean_or_string
 %type <list>	var_list
 %type <str>		ColId ColLabel BareColLabel
@@ -1203,6 +1203,7 @@ AlterOptRoleElem:
 				{
 					$$ = makeDefElem("password",
 									 (Node *) makeString($2), @1);
+					$$->arg_location = @2;
 				}
 			| PASSWORD PARAM
 				{
@@ -1222,6 +1223,7 @@ AlterOptRoleElem:
 					 */
 					$$ = makeDefElem("password",
 									 (Node *) makeString($3), @1);
+					$$->arg_location = @3;
 				}
 			| ENCRYPTED PASSWORD PARAM
 				{
@@ -1252,6 +1254,7 @@ AlterOptRoleElem:
 			| VALID UNTIL Sconst
 				{
 					$$ = makeDefElem("validUntil", (Node *) makeString($3), @1);
+					$$->arg_location = @3;
 				}
 		/*	Supported but not documented for roles, for use by ALTER GROUP. */
 			| USER role_list
@@ -1846,9 +1849,12 @@ set_rest_more:	/* Generic SET syntaxes: */
 				}
 		;
 
-var_name:	ColId								{ $$ = $1; }
-			| var_name '.' ColId
-				{ $$ = psprintf("%s.%s", $1, $3); }
+var_name:	dotted_colid_list						{ $$ = NameListToString($1); }
+		;
+
+dotted_colid_list:
+			ColId									{ $$ = list_make1(makeString($1)); }
+			| dotted_colid_list '.' ColId			{ $$ = lappend($1, makeString($3)); }
 		;
 
 var_list:	var_value								{ $$ = list_make1($1); }
@@ -5608,6 +5614,7 @@ generic_option_elem:
 			generic_option_name generic_option_arg
 				{
 					$$ = makeDefElem($1, $2, @1);
+					$$->arg_location = @2;
 				}
 		;
 
@@ -7828,13 +7835,9 @@ parameter_name_list:
 		;
 
 parameter_name:
-		ColId
+		dotted_colid_list
 			{
-				$$ = $1;
-			}
-		| parameter_name '.' ColId
-			{
-				$$ = psprintf("%s.%s", $1, $3);
+				$$ = NameListToString($1);
 			}
 		;
 
@@ -8848,10 +8851,16 @@ createfunc_opt_item:
 			AS func_as
 				{
 					$$ = makeDefElem("as", (Node *) $2, @1);
+					$$->arg_location = @2;
 				}
-			| LANGUAGE NonReservedWord_or_Sconst
+			| LANGUAGE NonReservedWord
 				{
 					$$ = makeDefElem("language", (Node *) makeString($2), @1);
+				}
+			| LANGUAGE Sconst
+				{
+					$$ = makeDefElem("language", (Node *) makeString($2), @1);
+					$$->arg_location = @2;
 				}
 			| TRANSFORM transform_type_list
 				{
@@ -9208,10 +9217,16 @@ dostmt_opt_item:
 			Sconst
 				{
 					$$ = makeDefElem("as", (Node *) makeString($1), @1);
+					$$->arg_location = @1;
 				}
-			| LANGUAGE NonReservedWord_or_Sconst
+			| LANGUAGE NonReservedWord
 				{
 					$$ = makeDefElem("language", (Node *) makeString($2), @1);
+				}
+			| LANGUAGE Sconst
+				{
+					$$ = makeDefElem("language", (Node *) makeString($2), @1);
+					$$->arg_location = @2;
 				}
 		;
 
@@ -10875,6 +10890,7 @@ CreateSubscriptionStmt:
 						makeNode(CreateSubscriptionStmt);
 					n->subname = $3;
 					n->conninfo = $5;
+					n->conninfo_location = @5;
 					n->publication = $7;
 					n->options = $8;
 					$$ = (Node *) n;
@@ -10906,6 +10922,7 @@ AlterSubscriptionStmt:
 					n->kind = ALTER_SUBSCRIPTION_CONNECTION;
 					n->subname = $3;
 					n->conninfo = $5;
+					n->conninfo_location = @5;
 					$$ = (Node *) n;
 				}
 			| ALTER SUBSCRIPTION name REFRESH PUBLICATION opt_definition
@@ -11090,19 +11107,23 @@ opt_instead:
  *
  *****************************************************************************/
 
-NotifyStmt: NOTIFY ColId notify_payload
+NotifyStmt: NOTIFY ColId ',' Sconst
 				{
 					NotifyStmt *n = makeNode(NotifyStmt);
 
 					n->conditionname = $2;
-					n->payload = $3;
+					n->payload = $4;
+					n->payload_location = @4;
 					$$ = (Node *) n;
 				}
-		;
+			| NOTIFY ColId
+				{
+					NotifyStmt *n = makeNode(NotifyStmt);
 
-notify_payload:
-			',' Sconst							{ $$ = $2; }
-			| /*EMPTY*/							{ $$ = NULL; }
+					n->conditionname = $2;
+					n->payload = NULL;
+					$$ = (Node *) n;
+				}
 		;
 
 ListenStmt: LISTEN ColId

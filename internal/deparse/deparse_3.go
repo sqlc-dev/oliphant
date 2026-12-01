@@ -1,4 +1,4 @@
-// Ported from postgres_deparse.c (libpg_query 18.0.0).
+// Ported from postgres_deparse.c (libpg_query 18.1.0).
 // Expressions: BoolExpr, CaseExpr, TypeCast/TypeName, constants; first DDL statements.
 package deparse
 
@@ -69,14 +69,7 @@ func deparseAStar(st *state, a_star *ast.A_Star) {
 
 func deparseCollateClause(st *state, collate_clause *ast.CollateClause) {
 	if collate_clause.Arg != nil {
-		need_parens := collate_clause.Arg.GetAExpr() != nil
-		if need_parens {
-			st.appendChar('(')
-		}
-		deparseExpr(st, collate_clause.Arg, contextAExpr)
-		if need_parens {
-			st.appendChar(')')
-		}
+		deparseExprOperand(st, collate_clause.Arg, precCollate, operandLeft, contextAExpr)
 		st.appendChar(' ')
 	}
 	st.appendString("COLLATE ")
@@ -416,7 +409,12 @@ func deparseRowExpr(st *state, row_expr *ast.RowExpr) {
 }
 
 func deparseTypeCast(st *state, type_cast *ast.TypeCast, ctx nodeContext) {
-	need_parens := needsParensAsBExpr(type_cast.Arg)
+	if type_cast.Arg == nil || type_cast.TypeName == nil {
+		st.errorf("deparse: unexpected NULL arg/typeName in TypeCast")
+	}
+
+	// TYPECAST binds tighter than any other operator, so anything that isn't a "c_expr" needs parens
+	need_parens := needsParensAsCExpr(type_cast.Arg)
 
 	if ctx == contextFuncExpr {
 		st.appendString("CAST(")
@@ -476,7 +474,12 @@ func deparseTypeCast(st *state, type_cast *ast.TypeCast, ctx nodeContext) {
 	if need_parens {
 		st.appendChar('(')
 	}
-	deparseExpr(st, type_cast.Arg, contextNone /* could be either a_expr or b_expr (we could pass this down, but that'd require two kinds of contexts most likely) */)
+	// Inside parens the arg follows "a_expr" rules, otherwise it is a "c_expr" (which is valid in any context)
+	if need_parens {
+		deparseExpr(st, type_cast.Arg, contextAExpr)
+	} else {
+		deparseExpr(st, type_cast.Arg, contextNone)
+	}
 	if need_parens {
 		st.appendChar(')')
 	}
@@ -636,7 +639,7 @@ func deparseIntervalTypmods(st *state, type_name *ast.TypeName) {
 
 func deparseNullTest(st *state, null_test *ast.NullTest) {
 	// argisrow is always false in raw parser output
-	deparseExpr(st, null_test.Arg, contextAExpr)
+	deparseExprOperand(st, null_test.Arg, precIs, operandLeft, contextAExpr)
 	switch null_test.Nulltesttype {
 	case ast.NullTestType_IS_NULL:
 		st.appendString(" IS NULL")
@@ -680,14 +683,20 @@ func deparseCaseWhen(st *state, case_when *ast.CaseWhen) {
 }
 
 func deparseAIndirection(st *state, a_indirection *ast.A_Indirection) {
-	need_parens := a_indirection.Arg.GetAIndirection() != nil ||
-		a_indirection.Arg.GetFuncCall() != nil ||
-		a_indirection.Arg.GetAExpr() != nil ||
-		a_indirection.Arg.GetTypeCast() != nil ||
-		a_indirection.Arg.GetRowExpr() != nil ||
-		a_indirection.Arg.GetAArrayExpr() != nil ||
-		(a_indirection.Arg.GetColumnRef() != nil && a_indirection.Indirection[0].GetAIndices() == nil) ||
-		a_indirection.Arg.GetJsonFuncExpr() != nil
+	if a_indirection.Arg == nil || a_indirection.Arg.Node == nil {
+		st.errorf("deparse: unexpected NULL arg in A_Indirection")
+	}
+
+	/*
+	 * Only a few "c_expr" rules in gram.y accept indirection without parens:
+	 * "PARAM opt_indirection", "columnref" (whose field names are part of the
+	 * ColumnRef itself, so only subscripts can follow directly) and
+	 * "select_with_parens indirection". Everything else must use
+	 * "'(' a_expr ')' opt_indirection".
+	 */
+	need_parens := !(a_indirection.Arg.GetParamRef() != nil ||
+		(a_indirection.Arg.GetColumnRef() != nil && len(a_indirection.Indirection) > 0 && a_indirection.Indirection[0].GetAIndices() != nil) ||
+		(a_indirection.Arg.GetSubLink() != nil && a_indirection.Arg.GetSubLink().SubLinkType == ast.SubLinkType_EXPR_SUBLINK))
 
 	if need_parens {
 		st.appendChar('(')
@@ -738,17 +747,11 @@ func deparseMinMaxExpr(st *state, min_max_expr *ast.MinMaxExpr) {
 }
 
 func deparseBooleanTest(st *state, boolean_test *ast.BooleanTest) {
-	need_parens := boolean_test.Arg.GetBoolExpr() != nil
-
-	if need_parens {
-		st.appendChar('(')
+	if boolean_test.Arg == nil || boolean_test.Arg.Node == nil {
+		st.errorf("deparse: unexpected NULL arg in BooleanTest")
 	}
 
-	deparseExpr(st, boolean_test.Arg, contextAExpr)
-
-	if need_parens {
-		st.appendChar(')')
-	}
+	deparseExprOperand(st, boolean_test.Arg, precIs, operandLeft, contextAExpr)
 
 	switch boolean_test.Booltesttype {
 	case ast.BoolTestType_IS_TRUE:

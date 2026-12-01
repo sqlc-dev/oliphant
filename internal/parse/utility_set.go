@@ -374,6 +374,16 @@ func (p *parser) nonReservedWordOrSconst() string {
 	return p.nonReservedWord()
 }
 
+// languageDefElem is the LANGUAGE NonReservedWord | LANGUAGE Sconst pair of
+// createfunc_opt_item / dostmt_opt_item (split by libpg_query patch 15 so the
+// Sconst form records arg_location); LANGUAGE is consumed, loc is its @1.
+func (p *parser) languageDefElem(loc int32) *ast.Node {
+	if atok := p.peek(); atok.Kind == ast.Token_SCONST {
+		return withArgLocation(makeDefElem("language", nStr(p.sconst()), loc), atok.Start)
+	}
+	return makeDefElem("language", nStr(p.nonReservedWord()), loc)
+}
+
 // parseIsoLevel is gram.y's iso_level.
 func (p *parser) parseIsoLevel() string {
 	switch p.kind() {

@@ -1,4 +1,4 @@
-// Package normalize ports pg_query_normalize.c at the pinned 18.0.0:
+// Package normalize ports pg_query_normalize.c at the pinned 18.1.0:
 // constants in the query text are replaced with $n parameter references,
 // numbered in tree-walk order after the highest existing $n.
 //
@@ -84,44 +84,6 @@ func (s *state) recordConstLocation(location int32) {
 	s.highestNormalizeParamID++
 	if s.paramRefsActive {
 		s.paramRefs = append(s.paramRefs, s.clocations[len(s.clocations)-1].paramID)
-	}
-}
-
-func isStringDelimiter(c byte) bool {
-	return c == '\'' || c == '$'
-}
-
-func isSpecialStringStart(c byte) bool {
-	return c == 'b' || c == 'B' || c == 'x' || c == 'X' || c == 'n' || c == 'N' || c == 'e' || c == 'E'
-}
-
-// recordDefElemArgLocation scans forward from a DefElem's location for the
-// string argument's opening delimiter (record_defelem_arg_location).
-func (s *state) recordDefElemArgLocation(location int32) {
-	if location < 0 {
-		return
-	}
-	for i := int(location); i < len(s.query); i++ {
-		if isStringDelimiter(s.query[i]) ||
-			(i+1 < len(s.query) && isSpecialStringStart(s.query[i]) && isStringDelimiter(s.query[i+1])) {
-			s.recordConstLocation(int32(i))
-			break
-		}
-	}
-}
-
-// recordMatchingString finds str in the query text and records the character
-// before it — the opening quote (record_matching_string).
-func (s *state) recordMatchingString(str string) {
-	if str == "" {
-		// A NULL conninfo upstream; "" can also be CONNECTION '', which
-		// strstr would find at an arbitrary position — the C code passes the
-		// empty string to strstr and gets position 0, recording -1, which
-		// RecordConstLocation drops. Same net effect.
-		return
-	}
-	if loc := strings.Index(s.query, str); loc >= 0 {
-		s.recordConstLocation(int32(loc - 1))
 	}
 }
 
@@ -268,15 +230,11 @@ func (s *state) walk(n *ast.Node) bool {
 		}
 		return false
 	case *ast.Node_DefElem:
-		d := v.DefElem
-		if d.Arg == nil || d.Arg.Node == nil {
-			// No argument
-		} else if d.Arg.GetString_() != nil {
-			s.recordDefElemArgLocation(d.Location)
-		} else if l := d.Arg.GetList(); l != nil && len(l.Items) == 1 && l.Items[0].GetString_() != nil {
-			s.recordDefElemArgLocation(d.Location)
-		}
-		return s.walk(d.Arg)
+		// The grammar records where the option's string constant starts,
+		// and leaves this as -1 when the argument wasn't written as a string
+		// constant (libpg_query 18.1.0; previously a scan of the query text).
+		s.recordConstLocation(v.DefElem.ArgLocation)
+		return s.walk(v.DefElem.Arg)
 	case *ast.Node_VariableSetStmt:
 		if s.utilityOnly {
 			return false
@@ -314,10 +272,15 @@ func (s *state) walk(n *ast.Node) bool {
 		}
 		return s.walkList(v.DoStmt.Args)
 	case *ast.Node_CreateSubscriptionStmt:
-		s.recordMatchingString(v.CreateSubscriptionStmt.Conninfo)
+		// conninfo is never NULL here (CONNECTION Sconst is mandatory).
+		s.recordConstLocation(v.CreateSubscriptionStmt.ConninfoLocation)
 		return false
 	case *ast.Node_AlterSubscriptionStmt:
-		s.recordMatchingString(v.AlterSubscriptionStmt.Conninfo)
+		// conninfo != NULL only for ALTER SUBSCRIPTION ... CONNECTION, the
+		// one form that sets conninfo_location; others keep the zero value.
+		if v.AlterSubscriptionStmt.Kind == ast.AlterSubscriptionType_ALTER_SUBSCRIPTION_CONNECTION {
+			s.recordConstLocation(v.AlterSubscriptionStmt.ConninfoLocation)
+		}
 		return false
 	case *ast.Node_CreateUserMappingStmt:
 		return s.walkList(v.CreateUserMappingStmt.Options)
@@ -325,6 +288,14 @@ func (s *state) walk(n *ast.Node) bool {
 		return s.walkList(v.AlterUserMappingStmt.Options)
 	case *ast.Node_TypeName:
 		// Don't normalize constants in typmods or arrayBounds.
+		return false
+	case *ast.Node_NotifyStmt:
+		// payload != NULL exactly when NOTIFY ColId ',' Sconst set
+		// payload_location; the proto3 "" can't tell NULL from '', so ask
+		// the location instead (a payload never starts at offset 0).
+		if v.NotifyStmt.PayloadLocation > 0 {
+			s.recordConstLocation(v.NotifyStmt.PayloadLocation)
+		}
 		return false
 	case *ast.Node_SelectStmt:
 		return s.walkSelect(v.SelectStmt)
@@ -354,11 +325,18 @@ func (s *state) generateNormalizedQuery() string {
 	var b strings.Builder
 	b.Grow(len(s.query))
 	querLoc := 0 // source query byte location
+	lastOff, lastTokLen := 0, 0
+	queryLen := len(s.query)
 	for _, cl := range s.clocations {
 		off := cl.location
 		tokLen := cl.length
 		if tokLen < 0 {
 			continue // ignore any duplicates
+		}
+		// Defend against constant locations that overlap the previous
+		// constant or run past the end of the query (libpg_query 18.1.0).
+		if off < lastOff+lastTokLen || off > queryLen || tokLen > queryLen-off {
+			continue
 		}
 
 		// Copy what precedes the constant, then a param symbol in its place.
@@ -371,6 +349,7 @@ func (s *state) generateNormalizedQuery() string {
 		b.WriteString(strconv.Itoa(paramID))
 
 		querLoc = off + tokLen
+		lastOff, lastTokLen = off, tokLen
 	}
 	b.WriteString(s.query[querLoc:])
 	return b.String()

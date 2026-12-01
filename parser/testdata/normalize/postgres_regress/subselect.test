@@ -2018,6 +2018,226 @@ drop function tattle(x int, y int)
 drop function tattle(x int, y int)
 == 242
 |--
+-- check that an upper-level qual is not pushed down if its operator is from a
+-- different btree opfamily than the subquery's grouping eqop
+|--
+BEGIN
+--
+|--
+-- check that an upper-level qual is not pushed down if its operator is from a
+-- different btree opfamily than the subquery's grouping eqop
+|--
+BEGIN
+== 243
+CREATE TYPE t_rec AS (x numeric)
+--
+CREATE TYPE t_rec AS (x numeric)
+== 244
+CREATE TEMP TABLE pdt (id int, a t_rec)
+--
+CREATE TEMP TABLE pdt (id int, a t_rec)
+== 245
+INSERT INTO pdt VALUES
+  (1, ROW(1.00)::t_rec),
+  (2, ROW(1.0)::t_rec),
+  (3, ROW(2)::t_rec)
+--
+INSERT INTO pdt VALUES
+  ($1, ROW($2)::t_rec),
+  ($3, ROW($4)::t_rec),
+  ($5, ROW($6)::t_rec)
+== 246
+-- DISTINCT ON: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a *= ROW(1.0)::t_rec
+--
+-- DISTINCT ON: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a *= ROW($1)::t_rec
+== 247
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a *= ROW(1.0)::t_rec
+--
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a *= ROW($1)::t_rec
+== 248
+-- Window function PARTITION BY: conflict, qual stays outside the WindowAgg
+EXPLAIN (COSTS OFF)
+SELECT * FROM (
+  SELECT id, a, count(*) OVER (PARTITION BY a) AS cnt FROM pdt
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+-- Window function PARTITION BY: conflict, qual stays outside the WindowAgg
+EXPLAIN (COSTS OFF)
+SELECT * FROM (
+  SELECT id, a, count(*) OVER (PARTITION BY a) AS cnt FROM pdt
+) s
+WHERE a *= ROW($1)::t_rec
+== 249
+SELECT * FROM (
+  SELECT id, a, count(*) OVER (PARTITION BY a) AS cnt FROM pdt
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+SELECT * FROM (
+  SELECT id, a, count(*) OVER (PARTITION BY a) AS cnt FROM pdt
+) s
+WHERE a *= ROW($1)::t_rec
+== 250
+-- Plain DISTINCT: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW(1.0)::t_rec
+--
+-- Plain DISTINCT: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW($1)::t_rec
+== 251
+SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW(1.0)::t_rec
+--
+SELECT * FROM (SELECT DISTINCT a FROM pdt) s WHERE a *= ROW($1)::t_rec
+== 252
+-- Positive: compatible opfamily, safe to push past the grouping
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a = ROW(1.0)::t_rec
+--
+-- Positive: compatible opfamily, safe to push past the grouping
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a = ROW($1)::t_rec
+== 253
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a = ROW(1.0)::t_rec
+--
+SELECT * FROM (SELECT DISTINCT ON (a) id, a FROM pdt ORDER BY a, id) s
+WHERE a = ROW($1)::t_rec
+== 254
+-- Set operations: any operation other than UNION ALL groups rows by equality,
+-- so the same opfamily-mismatch rules apply.
+CREATE TEMP TABLE u1 (a t_rec)
+--
+-- Set operations: any operation other than UNION ALL groups rows by equality,
+-- so the same opfamily-mismatch rules apply.
+CREATE TEMP TABLE u1 (a t_rec)
+== 255
+CREATE TEMP TABLE u2 (a t_rec)
+--
+CREATE TEMP TABLE u2 (a t_rec)
+== 256
+INSERT INTO u1 VALUES (ROW(1.00)::t_rec), (ROW(1.0)::t_rec)
+--
+INSERT INTO u1 VALUES (ROW($1)::t_rec), (ROW($2)::t_rec)
+== 257
+INSERT INTO u2 VALUES (ROW(1.0)::t_rec)
+--
+INSERT INTO u2 VALUES (ROW($1)::t_rec)
+== 258
+-- UNION: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+-- UNION: conflict, qual stays in outer query
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s
+WHERE a *= ROW($1)::t_rec
+== 259
+SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+SELECT * FROM (SELECT a FROM u1 UNION SELECT a FROM u2) s
+WHERE a *= ROW($1)::t_rec
+== 260
+-- INTERSECT: same
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+-- INTERSECT: same
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s
+WHERE a *= ROW($1)::t_rec
+== 261
+SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+SELECT * FROM (SELECT a FROM u1 INTERSECT SELECT a FROM u2) s
+WHERE a *= ROW($1)::t_rec
+== 262
+-- INTERSECT ALL: still groups
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+-- INTERSECT ALL: still groups
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s
+WHERE a *= ROW($1)::t_rec
+== 263
+SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+SELECT * FROM (SELECT a FROM u1 INTERSECT ALL SELECT a FROM u2) s
+WHERE a *= ROW($1)::t_rec
+== 264
+-- UNION ALL of (UNION ...): an inner grouping node still exposes the
+-- conflict to a qual pushed down through the outer UNION ALL.
+EXPLAIN (COSTS OFF)
+SELECT * FROM (
+  (SELECT a FROM u1 UNION SELECT a FROM u2)
+  UNION ALL
+  SELECT a FROM u2
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+-- UNION ALL of (UNION ...): an inner grouping node still exposes the
+-- conflict to a qual pushed down through the outer UNION ALL.
+EXPLAIN (COSTS OFF)
+SELECT * FROM (
+  (SELECT a FROM u1 UNION SELECT a FROM u2)
+  UNION ALL
+  SELECT a FROM u2
+) s
+WHERE a *= ROW($1)::t_rec
+== 265
+SELECT * FROM (
+  (SELECT a FROM u1 UNION SELECT a FROM u2)
+  UNION ALL
+  SELECT a FROM u2
+) s
+WHERE a *= ROW(1.0)::t_rec
+--
+SELECT * FROM (
+  (SELECT a FROM u1 UNION SELECT a FROM u2)
+  UNION ALL
+  SELECT a FROM u2
+) s
+WHERE a *= ROW($1)::t_rec
+== 266
+-- UNION ALL only: no grouping anywhere, pushdown remains allowed.
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+-- UNION ALL only: no grouping anywhere, pushdown remains allowed.
+EXPLAIN (COSTS OFF)
+SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s
+WHERE a *= ROW($1)::t_rec
+== 267
+SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s
+WHERE a *= ROW(1.0)::t_rec
+--
+SELECT * FROM (SELECT a FROM u1 UNION ALL SELECT a FROM u2) s
+WHERE a *= ROW($1)::t_rec
+== 268
+ROLLBACK
+--
+ROLLBACK
+== 269
+|--
 -- Test that LIMIT can be pushed to SORT through a subquery that just projects
 -- columns.  We check for that having happened by looking to see if EXPLAIN
 -- ANALYZE shows that a top-N sort was used.  We must suppress or filter away
@@ -2032,7 +2252,7 @@ create table sq_limit (pk int primary key, c1 int, c2 int)
 -- all the non-invariant parts of the EXPLAIN ANALYZE output.
 |--
 create table sq_limit (pk int primary key, c1 int, c2 int)
-== 243
+== 270
 insert into sq_limit values
     (1, 1, 1),
     (2, 2, 2),
@@ -2052,7 +2272,7 @@ insert into sq_limit values
     ($16, $17, $18),
     ($19, $20, $21),
     ($22, $23, $24)
-== 244
+== 271
 create function explain_sq_limit() returns setof text language plpgsql as
 $$
 declare ln text;
@@ -2069,23 +2289,23 @@ $$
 --
 create function explain_sq_limit() returns setof text language plpgsql as
 $1
-== 245
+== 272
 select * from explain_sq_limit()
 --
 select * from explain_sq_limit()
-== 246
+== 273
 select * from (select pk,c2 from sq_limit order by c1,pk) as x limit 3
 --
 select * from (select pk,c2 from sq_limit order by c1,pk) as x limit $1
-== 247
+== 274
 drop function explain_sq_limit()
 --
 drop function explain_sq_limit()
-== 248
+== 275
 drop table sq_limit
 --
 drop table sq_limit
-== 249
+== 276
 |--
 -- Ensure that backward scan direction isn't propagated into
 -- expression subqueries (bug #15336)
@@ -2099,7 +2319,7 @@ begin
 |--
 
 begin
-== 250
+== 277
 declare c1 scroll cursor for
  select * from generate_series(1,4) i
   where i <> all (values (2),(3))
@@ -2107,19 +2327,19 @@ declare c1 scroll cursor for
 declare c1 scroll cursor for
  select * from generate_series($1,$2) i
   where i <> all (values ($3),($4))
-== 251
+== 278
 move forward all in c1
 --
 move forward all in c1
-== 252
+== 279
 fetch backward all in c1
 --
 fetch backward all in c1
-== 253
+== 280
 commit
 --
 commit
-== 254
+== 281
 |--
 -- Check that JsonConstructorExpr is treated as non-strict, and thus can be
 -- wrapped in a PlaceHolderVar
@@ -2133,429 +2353,429 @@ begin
 |--
 
 begin
-== 255
+== 282
 create temp table json_tab (a int)
 --
 create temp table json_tab (a int)
-== 256
+== 283
 insert into json_tab values (1)
 --
 insert into json_tab values ($1)
-== 257
-explain (verbose, costs off)
-select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false
---
-explain (verbose, costs off)
-select * from json_tab t1 left join (select json_array($1, a) from json_tab t2) s on $2
-== 258
-select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false
---
-select * from json_tab t1 left join (select json_array($1, a) from json_tab t2) s on $2
-== 259
-rollback
---
-rollback
-== 260
-|--
--- Verify that we correctly flatten cases involving a subquery output
--- expression that doesn't need to be wrapped in a PlaceHolderVar
-|--
-
-explain (costs off)
-select tname, attname from (
-select relname::information_schema.sql_identifier as tname, * from
-  (select * from pg_class c) ss1) ss2
-  right join pg_attribute a on a.attrelid = ss2.oid
-where tname = 'tenk1' and attnum = 1
---
-|--
--- Verify that we correctly flatten cases involving a subquery output
--- expression that doesn't need to be wrapped in a PlaceHolderVar
-|--
-
-explain (costs off)
-select tname, attname from (
-select relname::information_schema.sql_identifier as tname, * from
-  (select * from pg_class c) ss1) ss2
-  right join pg_attribute a on a.attrelid = ss2.oid
-where tname = $1 and attnum = $2
-== 261
-select tname, attname from (
-select relname::information_schema.sql_identifier as tname, * from
-  (select * from pg_class c) ss1) ss2
-  right join pg_attribute a on a.attrelid = ss2.oid
-where tname = 'tenk1' and attnum = 1
---
-select tname, attname from (
-select relname::information_schema.sql_identifier as tname, * from
-  (select * from pg_class c) ss1) ss2
-  right join pg_attribute a on a.attrelid = ss2.oid
-where tname = $1 and attnum = $2
-== 262
--- Check behavior when there's a lateral reference in the output expression
-explain (verbose, costs off)
-select t1.ten, sum(x) from
-  tenk1 t1 left join lateral (
-    select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
-  ) ss on t1.unique1 = ss.fivethous
-group by t1.ten
-order by t1.ten
---
--- Check behavior when there's a lateral reference in the output expression
-explain (verbose, costs off)
-select t1.ten, sum(x) from
-  tenk1 t1 left join lateral (
-    select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
-  ) ss on t1.unique1 = ss.fivethous
-group by t1.ten
-order by t1.ten
-== 263
-select t1.ten, sum(x) from
-  tenk1 t1 left join lateral (
-    select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
-  ) ss on t1.unique1 = ss.fivethous
-group by t1.ten
-order by t1.ten
---
-select t1.ten, sum(x) from
-  tenk1 t1 left join lateral (
-    select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
-  ) ss on t1.unique1 = ss.fivethous
-group by t1.ten
-order by t1.ten
-== 264
-explain (verbose, costs off)
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q1+t3.q1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
---
-explain (verbose, costs off)
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q1+t3.q1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
-== 265
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q1+t3.q1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
---
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q1+t3.q1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
-== 266
--- strict expressions containing variables of rels under the same lowest
--- nulling outer join can escape being wrapped
-explain (verbose, costs off)
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 inner join
-   lateral (select t2.q1+1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
---
--- strict expressions containing variables of rels under the same lowest
--- nulling outer join can escape being wrapped
-explain (verbose, costs off)
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 inner join
-   lateral (select t2.q1+$1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
-== 267
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 inner join
-   lateral (select t2.q1+1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
---
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 inner join
-   lateral (select t2.q1+$1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
-== 268
--- otherwise we need to wrap the strict expressions
-explain (verbose, costs off)
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q1+1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
---
--- otherwise we need to wrap the strict expressions
-explain (verbose, costs off)
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q1+$1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
-== 269
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q1+1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
---
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q1+$1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
-  on t1.q2 = t2.q2
-order by 1, 2
-== 270
--- lateral references for simple Vars can escape being wrapped if the
--- referenced rel is under the same lowest nulling outer join
-explain (verbose, costs off)
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 inner join
-   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
-  on t1.q1 = t2.q1
-order by 1, 2
---
--- lateral references for simple Vars can escape being wrapped if the
--- referenced rel is under the same lowest nulling outer join
-explain (verbose, costs off)
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 inner join
-   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
-  on t1.q1 = t2.q1
-order by 1, 2
-== 271
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 inner join
-   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
-  on t1.q1 = t2.q1
-order by 1, 2
---
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 inner join
-   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
-  on t1.q1 = t2.q1
-order by 1, 2
-== 272
--- otherwise we need to wrap the Vars
-explain (verbose, costs off)
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
-  on t1.q1 = t2.q1
-order by 1, 2
---
--- otherwise we need to wrap the Vars
-explain (verbose, costs off)
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
-  on t1.q1 = t2.q1
-order by 1, 2
-== 273
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
-  on t1.q1 = t2.q1
-order by 1, 2
---
-select t1.q1, x from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
-  on t1.q1 = t2.q1
-order by 1, 2
-== 274
--- lateral references for PHVs can also escape being wrapped if the
--- referenced rel is under the same lowest nulling outer join
-explain (verbose, costs off)
-select ss2.* from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 inner join
-   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
-  on t1.q2 = ss2.q1
-order by 1, 2, 3
---
--- lateral references for PHVs can also escape being wrapped if the
--- referenced rel is under the same lowest nulling outer join
-explain (verbose, costs off)
-select ss2.* from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 inner join
-   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
-  on t1.q2 = ss2.q1
-order by 1, 2, 3
-== 275
-select ss2.* from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 inner join
-   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
-  on t1.q2 = ss2.q1
-order by 1, 2, 3
---
-select ss2.* from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 inner join
-   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
-  on t1.q2 = ss2.q1
-order by 1, 2, 3
-== 276
--- otherwise we need to wrap the PHVs
-explain (verbose, costs off)
-select ss2.* from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 left join
-   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
-  on t1.q2 = ss2.q1
-order by 1, 2, 3
---
--- otherwise we need to wrap the PHVs
-explain (verbose, costs off)
-select ss2.* from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 left join
-   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
-  on t1.q2 = ss2.q1
-order by 1, 2, 3
-== 277
-select ss2.* from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 left join
-   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
-  on t1.q2 = ss2.q1
-order by 1, 2, 3
---
-select ss2.* from
-  int8_tbl t1 left join
-  (int8_tbl t2 left join
-   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 left join
-   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
-  on t1.q2 = ss2.q1
-order by 1, 2, 3
-== 278
-|--
--- Tests for CTE inlining behavior
-|--
-
--- Basic subquery that can be inlined
-explain (verbose, costs off)
-with x as (select * from (select f1 from subselect_tbl) ss)
-select * from x where f1 = 1
---
-|--
--- Tests for CTE inlining behavior
-|--
-
--- Basic subquery that can be inlined
-explain (verbose, costs off)
-with x as (select * from (select f1 from subselect_tbl) ss)
-select * from x where f1 = $1
-== 279
--- Explicitly request materialization
-explain (verbose, costs off)
-with x as materialized (select * from (select f1 from subselect_tbl) ss)
-select * from x where f1 = 1
---
--- Explicitly request materialization
-explain (verbose, costs off)
-with x as materialized (select * from (select f1 from subselect_tbl) ss)
-select * from x where f1 = $1
-== 280
--- Stable functions are safe to inline
-explain (verbose, costs off)
-with x as (select * from (select f1, now() from subselect_tbl) ss)
-select * from x where f1 = 1
---
--- Stable functions are safe to inline
-explain (verbose, costs off)
-with x as (select * from (select f1, now() from subselect_tbl) ss)
-select * from x where f1 = $1
-== 281
--- Volatile functions prevent inlining
-explain (verbose, costs off)
-with x as (select * from (select f1, random() from subselect_tbl) ss)
-select * from x where f1 = 1
---
--- Volatile functions prevent inlining
-explain (verbose, costs off)
-with x as (select * from (select f1, random() from subselect_tbl) ss)
-select * from x where f1 = $1
-== 282
--- SELECT FOR UPDATE cannot be inlined
-explain (verbose, costs off)
-with x as (select * from (select f1 from subselect_tbl for update) ss)
-select * from x where f1 = 1
---
--- SELECT FOR UPDATE cannot be inlined
-explain (verbose, costs off)
-with x as (select * from (select f1 from subselect_tbl for update) ss)
-select * from x where f1 = $1
-== 283
--- Multiply-referenced CTEs are inlined only when requested
-explain (verbose, costs off)
-with x as (select * from (select f1, now() as n from subselect_tbl) ss)
-select * from x, x x2 where x.n = x2.n
---
--- Multiply-referenced CTEs are inlined only when requested
-explain (verbose, costs off)
-with x as (select * from (select f1, now() as n from subselect_tbl) ss)
-select * from x, x x2 where x.n = x2.n
 == 284
 explain (verbose, costs off)
-with x as not materialized (select * from (select f1, now() as n from subselect_tbl) ss)
-select * from x, x x2 where x.n = x2.n
+select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false
 --
 explain (verbose, costs off)
-with x as not materialized (select * from (select f1, now() as n from subselect_tbl) ss)
-select * from x, x x2 where x.n = x2.n
+select * from json_tab t1 left join (select json_array($1, a) from json_tab t2) s on $2
 == 285
--- Multiply-referenced CTEs can't be inlined if they contain outer self-refs
-explain (verbose, costs off)
-with recursive x(a) as
-  ((values ('a'), ('b'))
-   union all
-   (with z as not materialized (select * from x)
-    select z.a || z1.a as a from z cross join z as z1
-    where length(z.a || z1.a) < 5))
-select * from x
+select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false
 --
--- Multiply-referenced CTEs can't be inlined if they contain outer self-refs
-explain (verbose, costs off)
-with recursive x(a) as
-  ((values ($1), ($2))
-   union all
-   (with z as not materialized (select * from x)
-    select z.a || z1.a as a from z cross join z as z1
-    where length(z.a || z1.a) < $3))
-select * from x
+select * from json_tab t1 left join (select json_array($1, a) from json_tab t2) s on $2
 == 286
+rollback
+--
+rollback
+== 287
+|--
+-- Verify that we correctly flatten cases involving a subquery output
+-- expression that doesn't need to be wrapped in a PlaceHolderVar
+|--
+
+explain (costs off)
+select tname, attname from (
+select relname::information_schema.sql_identifier as tname, * from
+  (select * from pg_class c) ss1) ss2
+  right join pg_attribute a on a.attrelid = ss2.oid
+where tname = 'tenk1' and attnum = 1
+--
+|--
+-- Verify that we correctly flatten cases involving a subquery output
+-- expression that doesn't need to be wrapped in a PlaceHolderVar
+|--
+
+explain (costs off)
+select tname, attname from (
+select relname::information_schema.sql_identifier as tname, * from
+  (select * from pg_class c) ss1) ss2
+  right join pg_attribute a on a.attrelid = ss2.oid
+where tname = $1 and attnum = $2
+== 288
+select tname, attname from (
+select relname::information_schema.sql_identifier as tname, * from
+  (select * from pg_class c) ss1) ss2
+  right join pg_attribute a on a.attrelid = ss2.oid
+where tname = 'tenk1' and attnum = 1
+--
+select tname, attname from (
+select relname::information_schema.sql_identifier as tname, * from
+  (select * from pg_class c) ss1) ss2
+  right join pg_attribute a on a.attrelid = ss2.oid
+where tname = $1 and attnum = $2
+== 289
+-- Check behavior when there's a lateral reference in the output expression
+explain (verbose, costs off)
+select t1.ten, sum(x) from
+  tenk1 t1 left join lateral (
+    select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
+  ) ss on t1.unique1 = ss.fivethous
+group by t1.ten
+order by t1.ten
+--
+-- Check behavior when there's a lateral reference in the output expression
+explain (verbose, costs off)
+select t1.ten, sum(x) from
+  tenk1 t1 left join lateral (
+    select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
+  ) ss on t1.unique1 = ss.fivethous
+group by t1.ten
+order by t1.ten
+== 290
+select t1.ten, sum(x) from
+  tenk1 t1 left join lateral (
+    select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
+  ) ss on t1.unique1 = ss.fivethous
+group by t1.ten
+order by t1.ten
+--
+select t1.ten, sum(x) from
+  tenk1 t1 left join lateral (
+    select t1.ten + t2.ten as x, t2.fivethous from tenk1 t2
+  ) ss on t1.unique1 = ss.fivethous
+group by t1.ten
+order by t1.ten
+== 291
+explain (verbose, costs off)
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q1+t3.q1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+--
+explain (verbose, costs off)
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q1+t3.q1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+== 292
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q1+t3.q1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+--
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q1+t3.q1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+== 293
+-- strict expressions containing variables of rels under the same lowest
+-- nulling outer join can escape being wrapped
+explain (verbose, costs off)
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 inner join
+   lateral (select t2.q1+1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+--
+-- strict expressions containing variables of rels under the same lowest
+-- nulling outer join can escape being wrapped
+explain (verbose, costs off)
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 inner join
+   lateral (select t2.q1+$1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+== 294
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 inner join
+   lateral (select t2.q1+1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+--
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 inner join
+   lateral (select t2.q1+$1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+== 295
+-- otherwise we need to wrap the strict expressions
+explain (verbose, costs off)
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q1+1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+--
+-- otherwise we need to wrap the strict expressions
+explain (verbose, costs off)
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q1+$1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+== 296
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q1+1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+--
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q1+$1 as x, * from int8_tbl t3) t3 on t2.q2 = t3.q2)
+  on t1.q2 = t2.q2
+order by 1, 2
+== 297
+-- lateral references for simple Vars can escape being wrapped if the
+-- referenced rel is under the same lowest nulling outer join
+explain (verbose, costs off)
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 inner join
+   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
+  on t1.q1 = t2.q1
+order by 1, 2
+--
+-- lateral references for simple Vars can escape being wrapped if the
+-- referenced rel is under the same lowest nulling outer join
+explain (verbose, costs off)
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 inner join
+   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
+  on t1.q1 = t2.q1
+order by 1, 2
+== 298
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 inner join
+   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
+  on t1.q1 = t2.q1
+order by 1, 2
+--
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 inner join
+   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
+  on t1.q1 = t2.q1
+order by 1, 2
+== 299
+-- otherwise we need to wrap the Vars
+explain (verbose, costs off)
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
+  on t1.q1 = t2.q1
+order by 1, 2
+--
+-- otherwise we need to wrap the Vars
+explain (verbose, costs off)
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
+  on t1.q1 = t2.q1
+order by 1, 2
+== 300
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
+  on t1.q1 = t2.q1
+order by 1, 2
+--
+select t1.q1, x from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   lateral (select t2.q2 as x, * from int8_tbl t3) ss on t2.q2 = ss.q1)
+  on t1.q1 = t2.q1
+order by 1, 2
+== 301
+-- lateral references for PHVs can also escape being wrapped if the
+-- referenced rel is under the same lowest nulling outer join
+explain (verbose, costs off)
+select ss2.* from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 inner join
+   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
+  on t1.q2 = ss2.q1
+order by 1, 2, 3
+--
+-- lateral references for PHVs can also escape being wrapped if the
+-- referenced rel is under the same lowest nulling outer join
+explain (verbose, costs off)
+select ss2.* from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 inner join
+   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
+  on t1.q2 = ss2.q1
+order by 1, 2, 3
+== 302
+select ss2.* from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 inner join
+   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
+  on t1.q2 = ss2.q1
+order by 1, 2, 3
+--
+select ss2.* from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 inner join
+   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
+  on t1.q2 = ss2.q1
+order by 1, 2, 3
+== 303
+-- otherwise we need to wrap the PHVs
+explain (verbose, costs off)
+select ss2.* from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 left join
+   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
+  on t1.q2 = ss2.q1
+order by 1, 2, 3
+--
+-- otherwise we need to wrap the PHVs
+explain (verbose, costs off)
+select ss2.* from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 left join
+   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
+  on t1.q2 = ss2.q1
+order by 1, 2, 3
+== 304
+select ss2.* from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 left join
+   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
+  on t1.q2 = ss2.q1
+order by 1, 2, 3
+--
+select ss2.* from
+  int8_tbl t1 left join
+  (int8_tbl t2 left join
+   (select coalesce(q1) as x, * from int8_tbl t3) ss1 on t2.q1 = ss1.q2 left join
+   lateral (select ss1.x as y, * from int8_tbl t4) ss2 on t2.q2 = ss2.q1)
+  on t1.q2 = ss2.q1
+order by 1, 2, 3
+== 305
+|--
+-- Tests for CTE inlining behavior
+|--
+
+-- Basic subquery that can be inlined
+explain (verbose, costs off)
+with x as (select * from (select f1 from subselect_tbl) ss)
+select * from x where f1 = 1
+--
+|--
+-- Tests for CTE inlining behavior
+|--
+
+-- Basic subquery that can be inlined
+explain (verbose, costs off)
+with x as (select * from (select f1 from subselect_tbl) ss)
+select * from x where f1 = $1
+== 306
+-- Explicitly request materialization
+explain (verbose, costs off)
+with x as materialized (select * from (select f1 from subselect_tbl) ss)
+select * from x where f1 = 1
+--
+-- Explicitly request materialization
+explain (verbose, costs off)
+with x as materialized (select * from (select f1 from subselect_tbl) ss)
+select * from x where f1 = $1
+== 307
+-- Stable functions are safe to inline
+explain (verbose, costs off)
+with x as (select * from (select f1, now() from subselect_tbl) ss)
+select * from x where f1 = 1
+--
+-- Stable functions are safe to inline
+explain (verbose, costs off)
+with x as (select * from (select f1, now() from subselect_tbl) ss)
+select * from x where f1 = $1
+== 308
+-- Volatile functions prevent inlining
+explain (verbose, costs off)
+with x as (select * from (select f1, random() from subselect_tbl) ss)
+select * from x where f1 = 1
+--
+-- Volatile functions prevent inlining
+explain (verbose, costs off)
+with x as (select * from (select f1, random() from subselect_tbl) ss)
+select * from x where f1 = $1
+== 309
+-- SELECT FOR UPDATE cannot be inlined
+explain (verbose, costs off)
+with x as (select * from (select f1 from subselect_tbl for update) ss)
+select * from x where f1 = 1
+--
+-- SELECT FOR UPDATE cannot be inlined
+explain (verbose, costs off)
+with x as (select * from (select f1 from subselect_tbl for update) ss)
+select * from x where f1 = $1
+== 310
+-- Multiply-referenced CTEs are inlined only when requested
+explain (verbose, costs off)
+with x as (select * from (select f1, now() as n from subselect_tbl) ss)
+select * from x, x x2 where x.n = x2.n
+--
+-- Multiply-referenced CTEs are inlined only when requested
+explain (verbose, costs off)
+with x as (select * from (select f1, now() as n from subselect_tbl) ss)
+select * from x, x x2 where x.n = x2.n
+== 311
+explain (verbose, costs off)
+with x as not materialized (select * from (select f1, now() as n from subselect_tbl) ss)
+select * from x, x x2 where x.n = x2.n
+--
+explain (verbose, costs off)
+with x as not materialized (select * from (select f1, now() as n from subselect_tbl) ss)
+select * from x, x x2 where x.n = x2.n
+== 312
+-- Multiply-referenced CTEs can't be inlined if they contain outer self-refs
+explain (verbose, costs off)
+with recursive x(a) as
+  ((values ('a'), ('b'))
+   union all
+   (with z as not materialized (select * from x)
+    select z.a || z1.a as a from z cross join z as z1
+    where length(z.a || z1.a) < 5))
+select * from x
+--
+-- Multiply-referenced CTEs can't be inlined if they contain outer self-refs
+explain (verbose, costs off)
+with recursive x(a) as
+  ((values ($1), ($2))
+   union all
+   (with z as not materialized (select * from x)
+    select z.a || z1.a as a from z cross join z as z1
+    where length(z.a || z1.a) < $3))
+select * from x
+== 313
 with recursive x(a) as
   ((values ('a'), ('b'))
    union all
@@ -2571,7 +2791,7 @@ with recursive x(a) as
     select z.a || z1.a as a from z cross join z as z1
     where length(z.a || z1.a) < $3))
 select * from x
-== 287
+== 314
 explain (verbose, costs off)
 with recursive x(a) as
   ((values ('a'), ('b'))
@@ -2589,7 +2809,7 @@ with recursive x(a) as
     select z.a || z.a as a from z
     where length(z.a || z.a) < $3))
 select * from x
-== 288
+== 315
 with recursive x(a) as
   ((values ('a'), ('b'))
    union all
@@ -2605,7 +2825,7 @@ with recursive x(a) as
     select z.a || z.a as a from z
     where length(z.a || z.a) < $3))
 select * from x
-== 289
+== 316
 -- Check handling of outer references
 explain (verbose, costs off)
 with x as (select * from int4_tbl)
@@ -2615,7 +2835,7 @@ select * from (with y as (select * from x) select * from y) ss
 explain (verbose, costs off)
 with x as (select * from int4_tbl)
 select * from (with y as (select * from x) select * from y) ss
-== 290
+== 317
 explain (verbose, costs off)
 with x as materialized (select * from int4_tbl)
 select * from (with y as (select * from x) select * from y) ss
@@ -2623,7 +2843,7 @@ select * from (with y as (select * from x) select * from y) ss
 explain (verbose, costs off)
 with x as materialized (select * from int4_tbl)
 select * from (with y as (select * from x) select * from y) ss
-== 291
+== 318
 -- Ensure that we inline the correct CTE when there are
 -- multiple CTEs with the same name
 explain (verbose, costs off)
@@ -2635,7 +2855,7 @@ select * from (with x as (select 2 as y) select * from x) ss
 explain (verbose, costs off)
 with x as (select $2 as y)
 select * from (with x as (select $1 as y) select * from x) ss
-== 292
+== 319
 -- Row marks are not pushed into CTEs
 explain (verbose, costs off)
 with x as (select * from subselect_tbl)
@@ -2645,7 +2865,7 @@ select * from x for update
 explain (verbose, costs off)
 with x as (select * from subselect_tbl)
 select * from x for update
-== 293
+== 320
 -- Pull up direct-correlated ANY_SUBLINKs
 explain (costs off)
 select * from tenk1 A where hundred in (select hundred from tenk2 B where B.odd = A.odd)
@@ -2653,7 +2873,7 @@ select * from tenk1 A where hundred in (select hundred from tenk2 B where B.odd 
 -- Pull up direct-correlated ANY_SUBLINKs
 explain (costs off)
 select * from tenk1 A where hundred in (select hundred from tenk2 B where B.odd = A.odd)
-== 294
+== 321
 explain (costs off)
 select * from tenk1 A where exists
 (select 1 from tenk2 B
@@ -2665,7 +2885,7 @@ select * from tenk1 A where exists
 (select $1 from tenk2 B
 where A.hundred in (select C.hundred FROM tenk2 C
 WHERE c.odd = b.odd))
-== 295
+== 322
 -- we should only try to pull up the sublink into RHS of a left join
 -- but a.hundred is not available.
 explain (costs off)
@@ -2677,7 +2897,7 @@ ON A.hundred in (SELECT c.hundred FROM tenk2 C WHERE c.odd = b.odd)
 explain (costs off)
 SELECT * FROM tenk1 A LEFT JOIN tenk2 B
 ON A.hundred in (SELECT c.hundred FROM tenk2 C WHERE c.odd = b.odd)
-== 296
+== 323
 -- we should only try to pull up the sublink into RHS of a left join
 -- but a.odd is not available for this.
 explain (costs off)
@@ -2689,7 +2909,7 @@ ON B.hundred in (SELECT c.hundred FROM tenk2 C WHERE c.odd = a.odd)
 explain (costs off)
 SELECT * FROM tenk1 A LEFT JOIN tenk2 B
 ON B.hundred in (SELECT c.hundred FROM tenk2 C WHERE c.odd = a.odd)
-== 297
+== 324
 -- should be able to pull up since all the references are available.
 explain (costs off)
 SELECT * FROM tenk1 A LEFT JOIN tenk2 B
@@ -2699,7 +2919,7 @@ ON B.hundred in (SELECT c.hundred FROM tenk2 C WHERE c.odd = b.odd)
 explain (costs off)
 SELECT * FROM tenk1 A LEFT JOIN tenk2 B
 ON B.hundred in (SELECT c.hundred FROM tenk2 C WHERE c.odd = b.odd)
-== 298
+== 325
 -- we can pull up the sublink into the inner JoinExpr.
 explain (costs off)
 SELECT * FROM tenk1 A INNER JOIN tenk2 B
@@ -2711,7 +2931,7 @@ explain (costs off)
 SELECT * FROM tenk1 A INNER JOIN tenk2 B
 ON A.hundred in (SELECT c.hundred FROM tenk2 C WHERE c.odd = b.odd)
 WHERE a.thousand < $1
-== 299
+== 326
 -- we can pull up the aggregate sublink into RHS of a left join.
 explain (costs off)
 SELECT * FROM tenk1 A LEFT JOIN tenk2 B
@@ -2721,7 +2941,7 @@ ON B.hundred in (SELECT min(c.hundred) FROM tenk2 C WHERE c.odd = b.odd)
 explain (costs off)
 SELECT * FROM tenk1 A LEFT JOIN tenk2 B
 ON B.hundred in (SELECT min(c.hundred) FROM tenk2 C WHERE c.odd = b.odd)
-== 300
+== 327
 |--
 -- Test VALUES to ARRAY (VtA) transformation
 |--
@@ -2739,7 +2959,7 @@ SELECT * FROM onek, (VALUES('RFAAAA'), ('VJAAAA')) AS v (i)
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek, (VALUES($1), ($2)) AS v (i)
   WHERE onek.stringu1 = v.i
-== 301
+== 328
 -- VtA transformation for a composite argument is not supported
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
@@ -2751,7 +2971,7 @@ EXPLAIN (COSTS OFF)
 SELECT * FROM onek
   WHERE (unique1,ten) IN (VALUES ($1,$2), ($3,$4), ($5,$6), ($7,$8))
   ORDER BY unique1
-== 302
+== 329
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
     WHERE unique1 IN (VALUES(10000), (2), (389), (1000), (2000), (10029))
@@ -2761,7 +2981,7 @@ EXPLAIN (COSTS OFF)
 SELECT * FROM onek
     WHERE unique1 IN (VALUES($1), ($2), ($3), ($4), ($5), ($6))
     ORDER BY unique1
-== 303
+== 330
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
     WHERE unique1 IN (VALUES(1200), (1))
@@ -2769,7 +2989,7 @@ SELECT * FROM onek
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
     WHERE unique1 IN (VALUES($1), ($2))
-== 304
+== 331
 -- Recursive evaluation of constant queries is not yet supported
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
@@ -2779,25 +2999,25 @@ SELECT * FROM onek
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
   WHERE unique1 IN (SELECT x * x FROM (VALUES($1), ($2)) AS x(x))
-== 305
+== 332
 EXPLAIN (COSTS OFF)
 SELECT unique1, stringu1 FROM onek WHERE stringu1::name IN (VALUES('RFAAAA'), ('VJAAAA'))
 --
 EXPLAIN (COSTS OFF)
 SELECT unique1, stringu1 FROM onek WHERE stringu1::name IN (VALUES($1), ($2))
-== 306
+== 333
 EXPLAIN (COSTS OFF)
 SELECT unique1, stringu1 FROM onek WHERE stringu1::text IN (VALUES('RFAAAA'), ('VJAAAA'))
 --
 EXPLAIN (COSTS OFF)
 SELECT unique1, stringu1 FROM onek WHERE stringu1::text IN (VALUES($1), ($2))
-== 307
+== 334
 EXPLAIN (COSTS OFF)
 SELECT * from onek WHERE unique1 in (VALUES(1200::bigint), (1))
 --
 EXPLAIN (COSTS OFF)
 SELECT * from onek WHERE unique1 in (VALUES($1::bigint), ($2))
-== 308
+== 335
 -- VtA shouldn't depend on the side of the join probing with the VALUES expression.
 EXPLAIN (COSTS OFF)
 SELECT c.unique1,c.ten FROM tenk1 c JOIN onek a USING (ten)
@@ -2807,7 +3027,7 @@ WHERE a.ten IN (VALUES (1), (2))
 EXPLAIN (COSTS OFF)
 SELECT c.unique1,c.ten FROM tenk1 c JOIN onek a USING (ten)
 WHERE a.ten IN (VALUES ($1), ($2))
-== 309
+== 336
 EXPLAIN (COSTS OFF)
 SELECT c.unique1,c.ten FROM tenk1 c JOIN onek a USING (ten)
 WHERE c.ten IN (VALUES (1), (2))
@@ -2815,7 +3035,7 @@ WHERE c.ten IN (VALUES (1), (2))
 EXPLAIN (COSTS OFF)
 SELECT c.unique1,c.ten FROM tenk1 c JOIN onek a USING (ten)
 WHERE c.ten IN (VALUES ($1), ($2))
-== 310
+== 337
 -- Constant expressions are simplified
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE sin(two ) +four IN (VALUES (sin(0.5)), (2))
@@ -2823,7 +3043,7 @@ SELECT ten FROM onek WHERE sin(two ) +four IN (VALUES (sin(0.5)), (2))
 -- Constant expressions are simplified
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE sin(two ) +four IN (VALUES (sin($1)), ($2))
-== 311
+== 338
 EXPLAIN (COSTS OFF)
 
 -- VtA allows NULLs in the list
@@ -2833,7 +3053,7 @@ EXPLAIN (COSTS OFF)
 
 -- VtA allows NULLs in the list
 SELECT ten FROM onek WHERE sin(two)+four IN (VALUES (sin($1)), ($2), ($3))
-== 312
+== 339
 -- VtA is supported for custom plans where params are substituted with
 -- constants.  VtA is not supported with generic plans where params prevent
 -- us from building a constant array.
@@ -2845,31 +3065,31 @@ PREPARE test (int, numeric, text) AS
 -- us from building a constant array.
 PREPARE test (int, numeric, text) AS
   SELECT ten FROM onek WHERE sin(two) * four / ($3::real) IN (VALUES (sin($2)), (2), ($1))
-== 313
+== 340
 EXPLAIN (COSTS OFF) EXECUTE test(42, 3.14, '-1.5')
 --
 EXPLAIN (COSTS OFF) EXECUTE test(42, 3.14, '-1.5')
-== 314
+== 341
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, NULL)
 --
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, NULL)
-== 315
+== 342
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')
 --
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')
-== 316
+== 343
 SET plan_cache_mode = 'force_generic_plan'
 --
 SET plan_cache_mode = $1
-== 317
+== 344
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')
 --
 EXPLAIN (COSTS OFF) EXECUTE test(NULL, 3.14, '-1.5')
-== 318
+== 345
 RESET plan_cache_mode
 --
 RESET plan_cache_mode
-== 319
+== 346
 --  VtA doesn't support LIMIT, OFFSET, and ORDER BY clauses
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) OFFSET 1)
@@ -2877,19 +3097,19 @@ SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) OFFSET 1)
 --  VtA doesn't support LIMIT, OFFSET, and ORDER BY clauses
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES ($1), ($2) OFFSET $3)
-== 320
+== 347
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) ORDER BY 1)
 --
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES ($1), ($2) ORDER BY 1)
-== 321
+== 348
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES (1), (2) LIMIT 1)
 --
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek WHERE unique1 IN (VALUES ($1), ($2) LIMIT $3)
-== 322
+== 349
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t
 WHERE unique1 IN (VALUES (0), ((2 IN (SELECT unique2 FROM onek c
@@ -2899,7 +3119,7 @@ EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t
 WHERE unique1 IN (VALUES ($1), (($2 IN (SELECT unique2 FROM onek c
   WHERE c.unique2 = t.unique1))::integer))
-== 323
+== 350
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t
 WHERE unique1 IN (VALUES (0), ((2 IN (SELECT unique2 FROM onek c
@@ -2909,7 +3129,7 @@ EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t
 WHERE unique1 IN (VALUES ($1), (($2 IN (SELECT unique2 FROM onek c
   WHERE c.unique2 IN (VALUES (sin($3)), ($4))))::integer))
-== 324
+== 351
 -- VtA is not allowed with subqueries
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), ((2 IN
@@ -2921,7 +3141,7 @@ EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t WHERE unique1 IN (VALUES ($1), (($2 IN
   (SELECT ($3)))::integer)
 )
-== 325
+== 352
 -- VtA is not allowed with non-constant expressions
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), (unique2))
@@ -2929,13 +3149,13 @@ SELECT ten FROM onek t WHERE unique1 IN (VALUES (0), (unique2))
 -- VtA is not allowed with non-constant expressions
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t WHERE unique1 IN (VALUES ($1), (unique2))
-== 326
+== 353
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek t1, lateral (SELECT * FROM onek t2 WHERE t2.ten IN (values (t1.ten), (1)))
 --
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek t1, lateral (SELECT * FROM onek t2 WHERE t2.ten IN (values (t1.ten), ($1)))
-== 327
+== 354
 -- VtA causes the whole expression to be evaluated as a constant
 EXPLAIN (COSTS OFF)
 SELECT ten FROM onek t WHERE 1.0::integer IN ((VALUES (1), (3)))

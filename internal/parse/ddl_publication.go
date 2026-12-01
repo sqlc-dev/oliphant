@@ -234,6 +234,7 @@ func (p *parser) preprocessPubobjList(list []*ast.Node) {
 func (p *parser) parseCreateSubscriptionStmt() *ast.Node {
 	n := &ast.CreateSubscriptionStmt{Subname: p.name()}
 	p.expect(ast.Token_CONNECTION)
+	n.ConninfoLocation = p.peek().Start // libpg_query patch 15
 	n.Conninfo = p.sconst()
 	p.expect(ast.Token_PUBLICATION)
 	n.Publication = p.nameList()
@@ -257,7 +258,11 @@ func (p *parser) parseAlterSubscriptionStmt(name string, alterLoc int32) *ast.No
 		}
 	case p.have(ast.Token_CONNECTION):
 		n.Kind = ast.AlterSubscriptionType_ALTER_SUBSCRIPTION_CONNECTION
-		n.Conninfo = p.sconst()
+		n.ConninfoLocation = p.peek().Start // libpg_query patch 15
+		if n.Conninfo = p.sconst(); n.Conninfo == "" {
+			// Non-NULL in the C tree, so the fingerprint walk emits it.
+			p.markEmptyString(n)
+		}
 	case p.have(ast.Token_REFRESH):
 		p.expect(ast.Token_PUBLICATION)
 		n.Kind = ast.AlterSubscriptionType_ALTER_SUBSCRIPTION_REFRESH

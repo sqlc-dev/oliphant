@@ -1094,62 +1094,113 @@ explain (costs off) select y,z from t2 group by y,z
 --
 49e03a44f1745afa
 == 213
+drop table t1 cascade
+--
+29f969f957083328
+== 214
+drop table t2
+--
+8a1aae9eb50d046c
+== 215
+drop table t3
+--
+be7f58cb178e9c8c
+== 216
+drop table p_t1
+--
+4282304a038ac61c
+== 217
+-- A composite type used by the tests below to exercise the asymmetry
+-- between record_ops (per-field equality, the default) and record_image_ops
+-- (bytewise equality): values like row(1.0) and row(1.00) are field-equal
+-- but byte-distinct.
+create type avg_rec as (x numeric)
+--
+732caeab988c2e96
+== 218
 -- A unique index proves uniqueness only under its own opfamily.  When the
 -- GROUP BY's eqop comes from a different opfamily with looser equality,
 -- rows the index regards as distinct can collapse into one GROUP BY group,
 -- so the index is not usable for removing redundant columns.
-create type t_rec as (x numeric)
+create temp table t_opf (a avg_rec not null, b text)
 --
-ddab19488125e50d
-== 214
-create temp table t_opf (a t_rec not null, b text)
---
-902980b0bd73c108
-== 215
+051b63962a3bb822
+== 219
 create unique index on t_opf (a record_image_ops)
 --
 2351c2df163a0637
-== 216
+== 220
 -- (1.0) and (1.00) are bytewise distinct but logically equal as records;
 -- the index admits both, but GROUP BY a (default record_ops) would merge
 -- them, so b must be retained as a grouping key.
-insert into t_opf values (row(1.0)::t_rec, 'X'), (row(1.00)::t_rec, 'Y')
+insert into t_opf values (row(1.0)::avg_rec, 'X'), (row(1.00)::avg_rec, 'Y')
 --
-a9231217d18243a8
-== 217
+ef69d6be92b4478c
+== 221
 explain (costs off)
 select a, b from t_opf group by a, b order by b
 --
 29f75ac91f7af36f
-== 218
+== 222
 select a, b from t_opf group by a, b order by b
 --
 2c73ec5cf14b520a
-== 219
+== 223
 drop table t_opf
 --
 506464952f968a45
-== 220
-drop type t_rec
---
-b017b92a2f4cf636
-== 221
-drop table t1 cascade
---
-29f969f957083328
-== 222
-drop table t2
---
-8a1aae9eb50d046c
-== 223
-drop table t3
---
-be7f58cb178e9c8c
 == 224
-drop table p_t1
+-- A HAVING clause that uses an equality operator from a different opfamily
+-- than the GROUP BY's eqop must NOT be pushed down to WHERE.
+create temp table t_having (id int, a avg_rec)
 --
-4282304a038ac61c
+e116e74e604993af
 == 225
+insert into t_having values
+  (1, row(1.0)::avg_rec),
+  (2, row(1.00)::avg_rec),
+  (3, row(2)::avg_rec)
+--
+14b757703ed3bcb4
+== 226
+-- the clause must stay in HAVING
+explain (costs off)
+select a, count(*) from t_having group by a having a *= row(1.0)::avg_rec
+--
+d29f393235a44123
+== 227
+select a, count(*) from t_having group by a having a *= row(1.0)::avg_rec
+--
+102063cd44c08523
+== 228
+-- the clause must stay in HAVING
+explain (costs off)
+select a, count(*) from t_having group by a having a *= any (array[row(1.0)::avg_rec])
+--
+55212ac87ee343d4
+== 229
+select a, count(*) from t_having group by a having a *= any (array[row(1.0)::avg_rec])
+--
+b6716200e006f549
+== 230
+-- the clause can be pushed down to WHERE
+explain (costs off)
+select a, count(*) from t_having group by a having a = row(1.0)::avg_rec
+--
+c584ed553d43cea1
+== 231
+select a, count(*) from t_having group by a having a = row(1.0)::avg_rec
+--
+859cd905d1885a54
+== 232
+drop table t_having
+--
+39c1a39d722271a4
+== 233
+drop type avg_rec
+--
+05610b3b10048a9e
+== 234
 |--
 -- Test GROUP BY matching of join columns that are type-coerced due to USING
 |--
@@ -1157,60 +1208,60 @@ drop table p_t1
 create temp table t1(f1 int, f2 int)
 --
 a8ecbe0c856bf504
-== 226
+== 235
 create temp table t2(f1 bigint, f2 oid)
 --
 9ab43022eea6051f
-== 227
+== 236
 select f1 from t1 left join t2 using (f1) group by f1
 --
 65e30f5053fe9a3f
-== 228
+== 237
 select f1 from t1 left join t2 using (f1) group by t1.f1
 --
 58ddab88f19a8b9e
-== 229
+== 238
 select t1.f1 from t1 left join t2 using (f1) group by t1.f1
 --
 cd25f0db66598c57
-== 230
+== 239
 -- only this one should fail:
 select t1.f1 from t1 left join t2 using (f1) group by f1
 --
 e934e615d3c3e584
-== 231
+== 240
 -- check case where we have to inject nullingrels into coerced join alias
 select f1, count(*) from
 t1 x(x0,x1) left join (t1 left join t2 using(f1)) on (x0 = 0)
 group by f1
 --
 d1661cccf8ceaf0c
-== 232
+== 241
 -- same, for a RelabelType coercion
 select f2, count(*) from
 t1 x(x0,x1) left join (t1 left join t2 using(f2)) on (x0 = 0)
 group by f2
 --
 969643a22a736068
-== 233
+== 242
 -- check that we preserve join alias in GROUP BY expressions
 create temp view v1 as
 select f1::int from t1 left join t2 using (f1) group by f1
 --
 7046bedab93bf551
-== 234
+== 243
 select pg_get_viewdef('v1'::regclass)
 --
 ab8a8d46fb75759f
-== 235
+== 244
 drop view v1
 --
 ea6f98226bef7d47
-== 236
+== 245
 drop table t1, t2
 --
 93a3487e499730fc
-== 237
+== 246
 |--
 -- Test planner's selection of pathkeys for ORDER BY aggregates
 |--
@@ -1221,7 +1272,7 @@ select sum(two order by two),max(four order by four), min(four order by four)
 from tenk1
 --
 1755a4b8265f1758
-== 238
+== 247
 -- Ensure we order by two.  It's a tie between ordering by two and four but
 -- we tiebreak on the aggregate's position.
 explain (costs off)
@@ -1231,7 +1282,7 @@ select
 from tenk1
 --
 f6b29e7b2911dc33
-== 239
+== 248
 -- Similar to above, but tiebreak on ordering by four
 explain (costs off)
 select
@@ -1240,7 +1291,7 @@ select
 from tenk1
 --
 f6b29e7b2911dc33
-== 240
+== 249
 -- Ensure this one orders by ten since there are 3 aggregates that require ten
 -- vs two that suit two and four.
 explain (costs off)
@@ -1251,7 +1302,7 @@ select
 from tenk1
 --
 a0ef0ca609069e00
-== 241
+== 250
 -- Try a case involving a GROUP BY clause where the GROUP BY column is also
 -- part of an aggregate's ORDER BY clause.  We want a sort order that works
 -- for the GROUP BY along with the first and the last aggregate.
@@ -1263,7 +1314,7 @@ from tenk1
 group by ten
 --
 2fbe7b43c0dcdfbf
-== 242
+== 251
 -- Ensure that we never choose to provide presorted input to an Aggref with
 -- a volatile function in the ORDER BY / DISTINCT clause.  We want to ensure
 -- these sorts are performed individually rather than at the query level.
@@ -1276,27 +1327,27 @@ from tenk1
 group by ten
 --
 149a2c77dfe5b2f9
-== 243
+== 252
 -- Ensure consecutive NULLs are properly treated as distinct from each other
 select array_agg(distinct val)
 from (select null as val from generate_series(1, 2))
 --
 4bd2092637ff1750
-== 244
+== 253
 -- Ensure no ordering is requested when enable_presorted_aggregate is off
 set enable_presorted_aggregate to off
 --
 cae1dcb60399d319
-== 245
+== 254
 explain (costs off)
 select sum(two order by two) from tenk1
 --
 b9e633392bd9a7b8
-== 246
+== 255
 reset enable_presorted_aggregate
 --
 33591977ad5a4315
-== 247
+== 256
 |--
 -- Test cases with FILTER clause
 |--
@@ -1306,14 +1357,14 @@ explain (costs off)
 select sum(two order by two) filter (where two > 1) from tenk1
 --
 e8caa247bf05a9cc
-== 248
+== 257
 -- Ensure we presort for RelabelType'd Vars
 explain (costs off)
 select string_agg(distinct f1, ',') filter (where length(f1) > 1)
 from varchar_tbl
 --
 c5c0706d617633f0
-== 249
+== 258
 -- Ensure we don't presort when the aggregate's argument contains an
 -- explicit cast.
 explain (costs off)
@@ -1321,7 +1372,7 @@ select string_agg(distinct f1::varchar(2), ',') filter (where length(f1) > 1)
 from varchar_tbl
 --
 6bac323380599c12
-== 250
+== 259
 |--
 -- Test combinations of DISTINCT and/or ORDER BY
 |--
@@ -1330,78 +1381,78 @@ select array_agg(a order by b)
   from (values (1,4),(2,3),(3,1),(4,2)) v(a,b)
 --
 3bcc788ff8bb35b7
-== 251
+== 260
 select array_agg(a order by a)
   from (values (1,4),(2,3),(3,1),(4,2)) v(a,b)
 --
 a69245b3a49aa802
-== 252
+== 261
 select array_agg(a order by a desc)
   from (values (1,4),(2,3),(3,1),(4,2)) v(a,b)
 --
 734eb6474a8afb06
-== 253
+== 262
 select array_agg(b order by a desc)
   from (values (1,4),(2,3),(3,1),(4,2)) v(a,b)
 --
 cb1dfaac6dce16c1
-== 254
+== 263
 select array_agg(distinct a)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
 --
 7a08a64ac5164beb
-== 255
+== 264
 select array_agg(distinct a order by a)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
 --
 9ba278e83ab82341
-== 256
+== 265
 select array_agg(distinct a order by a desc)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
 --
 f552be274f3fffbc
-== 257
+== 266
 select array_agg(distinct a order by a desc nulls last)
   from (values (1),(2),(1),(3),(null),(2)) v(a)
 --
 6ee0c86466b6ee4e
-== 258
+== 267
 -- multi-arg aggs, strict/nonstrict, distinct/order by
 
 select aggfstr(a,b,c)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
 --
 2a2daee5b2455177
-== 259
+== 268
 select aggfns(a,b,c)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
 --
 07c168d671233d6d
-== 260
+== 269
 select aggfstr(distinct a,b,c)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,3) i
 --
 ee0b02d3b55a3102
-== 261
+== 270
 select aggfns(distinct a,b,c)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,3) i
 --
 cbbf54a365afd28c
-== 262
+== 271
 select aggfstr(distinct a,b,c order by b)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,3) i
 --
 b1a576b2611bf62d
-== 263
+== 272
 select aggfns(distinct a,b,c order by b)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,3) i
 --
 84df27b6f03b5890
-== 264
+== 273
 -- test specific code paths
 
 select aggfns(distinct a,a,c order by c using ~<~,a)
@@ -1409,25 +1460,25 @@ select aggfns(distinct a,a,c order by c using ~<~,a)
        generate_series(1,2) i
 --
 0e0b11e2ea848acc
-== 265
+== 274
 select aggfns(distinct a,a,c order by c using ~<~)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,2) i
 --
 a90523d0c12ef741
-== 266
+== 275
 select aggfns(distinct a,a,c order by a)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,2) i
 --
 c117d6984f7b23ab
-== 267
+== 276
 select aggfns(distinct a,b,c order by a,c using ~<~,b)
   from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
        generate_series(1,2) i
 --
 d04e3668e6fb76c0
-== 268
+== 277
 -- test a more complex permutation that has previous caused issues
 select
     string_agg(distinct 'a', ','),
@@ -1438,7 +1489,7 @@ select
 )) from unnest(array[1]) a(id)
 --
 5dafaede4d25b377
-== 269
+== 278
 -- check node I/O via view creation and usage, also deparsing logic
 
 create view agg_view1 as
@@ -1446,50 +1497,6 @@ create view agg_view1 as
     from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
 --
 28b3e6ff10c6e362
-== 270
-select * from agg_view1
---
-d0572bf7f67aec46
-== 271
-select pg_get_viewdef('agg_view1'::regclass)
---
-ab8a8d46fb75759f
-== 272
-create or replace view agg_view1 as
-  select aggfns(distinct a,b,c)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
-         generate_series(1,3) i
---
-520f02a25c2adbd7
-== 273
-select * from agg_view1
---
-d0572bf7f67aec46
-== 274
-select pg_get_viewdef('agg_view1'::regclass)
---
-ab8a8d46fb75759f
-== 275
-create or replace view agg_view1 as
-  select aggfns(distinct a,b,c order by b)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
-         generate_series(1,3) i
---
-34b28a9af71ce5e2
-== 276
-select * from agg_view1
---
-d0572bf7f67aec46
-== 277
-select pg_get_viewdef('agg_view1'::regclass)
---
-ab8a8d46fb75759f
-== 278
-create or replace view agg_view1 as
-  select aggfns(a,b,c order by b+1)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
---
-86fa8faab3bd6d82
 == 279
 select * from agg_view1
 --
@@ -1500,10 +1507,11 @@ select pg_get_viewdef('agg_view1'::regclass)
 ab8a8d46fb75759f
 == 281
 create or replace view agg_view1 as
-  select aggfns(a,a,c order by b)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+  select aggfns(distinct a,b,c)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
+         generate_series(1,3) i
 --
-7e7e77ade6bb4048
+520f02a25c2adbd7
 == 282
 select * from agg_view1
 --
@@ -1514,10 +1522,11 @@ select pg_get_viewdef('agg_view1'::regclass)
 ab8a8d46fb75759f
 == 284
 create or replace view agg_view1 as
-  select aggfns(a,b,c order by c using ~<~)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+  select aggfns(distinct a,b,c order by b)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
+         generate_series(1,3) i
 --
-9e6e37408b555510
+34b28a9af71ce5e2
 == 285
 select * from agg_view1
 --
@@ -1528,11 +1537,10 @@ select pg_get_viewdef('agg_view1'::regclass)
 ab8a8d46fb75759f
 == 287
 create or replace view agg_view1 as
-  select aggfns(distinct a,b,c order by a,c using ~<~,b)
-    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
-         generate_series(1,2) i
+  select aggfns(a,b,c order by b+1)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
 --
-2bc148cd228b8538
+86fa8faab3bd6d82
 == 288
 select * from agg_view1
 --
@@ -1542,167 +1550,210 @@ select pg_get_viewdef('agg_view1'::regclass)
 --
 ab8a8d46fb75759f
 == 290
+create or replace view agg_view1 as
+  select aggfns(a,a,c order by b)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+--
+7e7e77ade6bb4048
+== 291
+select * from agg_view1
+--
+d0572bf7f67aec46
+== 292
+select pg_get_viewdef('agg_view1'::regclass)
+--
+ab8a8d46fb75759f
+== 293
+create or replace view agg_view1 as
+  select aggfns(a,b,c order by c using ~<~)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c)
+--
+9e6e37408b555510
+== 294
+select * from agg_view1
+--
+d0572bf7f67aec46
+== 295
+select pg_get_viewdef('agg_view1'::regclass)
+--
+ab8a8d46fb75759f
+== 296
+create or replace view agg_view1 as
+  select aggfns(distinct a,b,c order by a,c using ~<~,b)
+    from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
+         generate_series(1,2) i
+--
+2bc148cd228b8538
+== 297
+select * from agg_view1
+--
+d0572bf7f67aec46
+== 298
+select pg_get_viewdef('agg_view1'::regclass)
+--
+ab8a8d46fb75759f
+== 299
 drop view agg_view1
 --
 04dc19adbf0e9d86
-== 291
+== 300
 -- incorrect DISTINCT usage errors
 
 select aggfns(distinct a,b,c order by i)
   from (values (1,1,'foo')) v(a,b,c), generate_series(1,2) i
 --
 cde8dd1afdee4cfa
-== 292
+== 301
 select aggfns(distinct a,b,c order by a,b+1)
   from (values (1,1,'foo')) v(a,b,c), generate_series(1,2) i
 --
 704b3ac60984ecd1
-== 293
+== 302
 select aggfns(distinct a,b,c order by a,b,i,c)
   from (values (1,1,'foo')) v(a,b,c), generate_series(1,2) i
 --
 d2be42c262bb48d3
-== 294
+== 303
 select aggfns(distinct a,a,c order by a,b)
   from (values (1,1,'foo')) v(a,b,c), generate_series(1,2) i
 --
 9389fa83f0ab8eba
-== 295
+== 304
 -- string_agg tests
 select string_agg(a,',') from (values('aaaa'),('bbbb'),('cccc')) g(a)
 --
 468ac0556e6f6d92
-== 296
+== 305
 select string_agg(a,',') from (values('aaaa'),(null),('bbbb'),('cccc')) g(a)
 --
 468ac0556e6f6d92
-== 297
+== 306
 select string_agg(a,'AB') from (values(null),(null),('bbbb'),('cccc')) g(a)
 --
 468ac0556e6f6d92
-== 298
+== 307
 select string_agg(a,',') from (values(null),(null)) g(a)
 --
 468ac0556e6f6d92
-== 299
+== 308
 -- check some implicit casting cases, as per bug #5564
 select string_agg(distinct f1, ',' order by f1) from varchar_tbl
 --
 059c8d253221b11c
-== 300
+== 309
 -- ok
 select string_agg(distinct f1::text, ',' order by f1) from varchar_tbl
 --
 8ea81d7c30aeb6cf
-== 301
+== 310
 -- not ok
 select string_agg(distinct f1, ',' order by f1::text) from varchar_tbl
 --
 85aa062338be704b
-== 302
+== 311
 -- not ok
 select string_agg(distinct f1::text, ',' order by f1::text) from varchar_tbl
 --
 a3e81eb5e5ba22f8
-== 303
+== 312
 -- ok
 
 -- string_agg, min, max bytea tests
 create table bytea_test_table(v bytea)
 --
 1195a0f1fc381b09
-== 304
+== 313
 select string_agg(v, '') from bytea_test_table
 --
 1ef0acec403a12b6
-== 305
+== 314
 insert into bytea_test_table values(decode('ff','hex'))
 --
 96c843737e0ca6a1
-== 306
+== 315
 select string_agg(v, '') from bytea_test_table
 --
 1ef0acec403a12b6
-== 307
+== 316
 insert into bytea_test_table values(decode('aa','hex'))
 --
 96c843737e0ca6a1
-== 308
+== 317
 select string_agg(v, '') from bytea_test_table
 --
 1ef0acec403a12b6
-== 309
+== 318
 select string_agg(v, NULL) from bytea_test_table
 --
 1ef0acec403a12b6
-== 310
+== 319
 select string_agg(v, decode('ee', 'hex')) from bytea_test_table
 --
 78669128d0325f60
-== 311
+== 320
 select min(v) from bytea_test_table
 --
 6ca9460db4b6ef29
-== 312
+== 321
 select max(v) from bytea_test_table
 --
 70f9bd38b9d84dc4
-== 313
+== 322
 insert into bytea_test_table values(decode('ffff','hex'))
 --
 96c843737e0ca6a1
-== 314
+== 323
 insert into bytea_test_table values(decode('aaaa','hex'))
 --
 96c843737e0ca6a1
-== 315
+== 324
 select min(v) from bytea_test_table
 --
 6ca9460db4b6ef29
-== 316
+== 325
 select max(v) from bytea_test_table
 --
 70f9bd38b9d84dc4
-== 317
+== 326
 drop table bytea_test_table
 --
 1d7b58adf0b7f96f
-== 318
+== 327
 -- Test parallel string_agg and array_agg
 create table pagg_test (x int, y int) with (autovacuum_enabled = off)
 --
 788d057b7a2c1b7c
-== 319
+== 328
 insert into pagg_test
 select (case x % 4 when 1 then null else x end), x % 10
 from generate_series(1,5000) x
 --
 f1057abca36f296a
-== 320
+== 329
 set parallel_setup_cost TO 0
 --
 bdfd9b27ecb1a774
-== 321
+== 330
 set parallel_tuple_cost TO 0
 --
 f62405e932b2ca70
-== 322
+== 331
 set parallel_leader_participation TO 0
 --
 d8149e9e2a5a3218
-== 323
+== 332
 set min_parallel_table_scan_size = 0
 --
 91a2578235f79133
-== 324
+== 333
 set bytea_output = 'escape'
 --
 582749a18b53cfa7
-== 325
+== 334
 set max_parallel_workers_per_gather = 2
 --
 c21d759ba810645f
-== 326
+== 335
 -- create a view as we otherwise have to repeat this query a few times.
 create view v_pagg_test AS
 select
@@ -1732,124 +1783,124 @@ from (
 group by y
 --
 7c6f8f76ff94ce78
-== 327
+== 336
 -- Ensure results are correct.
 select * from v_pagg_test order by y
 --
 69704a9a878cf950
-== 328
+== 337
 -- Ensure parallel aggregation is actually being used.
 explain (costs off) select * from v_pagg_test order by y
 --
 da835b2c4fa18d7f
-== 329
+== 338
 -- Ensure results are the same without parallel aggregation.
 set max_parallel_workers_per_gather = 0
 --
 c21d759ba810645f
-== 330
+== 339
 select * from v_pagg_test order by y
 --
 69704a9a878cf950
-== 331
+== 340
 -- Check that we don't fail on anonymous record types.
 set max_parallel_workers_per_gather = 2
 --
 c21d759ba810645f
-== 332
+== 341
 explain (costs off)
 select array_dims(array_agg(s)) from (select * from pagg_test) s
 --
 50783ad1b0c6ac06
-== 333
+== 342
 select array_dims(array_agg(s)) from (select * from pagg_test) s
 --
 1ea1838efd470884
-== 334
+== 343
 -- Clean up
 reset max_parallel_workers_per_gather
 --
 be4431a58b98cb8c
-== 335
+== 344
 reset bytea_output
 --
 1be5fe54e13e7c5d
-== 336
+== 345
 reset min_parallel_table_scan_size
 --
 5182ee3580baeecb
-== 337
+== 346
 reset parallel_leader_participation
 --
 ea4c7ebecbb83f78
-== 338
+== 347
 reset parallel_tuple_cost
 --
 c669a6b2c1770679
-== 339
+== 348
 reset parallel_setup_cost
 --
 45802239c7135b18
-== 340
+== 349
 drop view v_pagg_test
 --
 5ee0921a483fd42b
-== 341
+== 350
 drop table pagg_test
 --
 6310061b71527e5a
-== 342
+== 351
 -- FILTER tests
 
 select min(unique1) filter (where unique1 > 100) from tenk1
 --
 c9855dad09e6355a
-== 343
+== 352
 select sum(1/ten) filter (where ten > 0) from tenk1
 --
 b744ff5794ccd77b
-== 344
+== 353
 select ten, sum(distinct four) filter (where four::text ~ '123') from onek a
 group by ten
 --
 7faa63392eaee555
-== 345
+== 354
 select ten, sum(distinct four) filter (where four > 10) from onek a
 group by ten
 having exists (select 1 from onek b where sum(distinct a.four) = b.four)
 --
 9d4093a1ba9aba9a
-== 346
+== 355
 select max(foo COLLATE "C") filter (where (bar collate "POSIX") > '0')
 from (values ('a', 'b')) AS v(foo,bar)
 --
 ccd2d1069f58170f
-== 347
+== 356
 select any_value(v) filter (where v > 2) from (values (1), (2), (3)) as v (v)
 --
 53e65ce0064afb3f
-== 348
+== 357
 -- outer reference in FILTER (PostgreSQL extension)
 select (select count(*)
         from (values (1)) t0(inner_c))
 from (values (2),(3)) t1(outer_c)
 --
 0892dafb6963e399
-== 349
+== 358
 -- inner query is aggregation query
 select (select count(*) filter (where outer_c <> 0)
         from (values (1)) t0(inner_c))
 from (values (2),(3)) t1(outer_c)
 --
 15b120126a7f8247
-== 350
+== 359
 -- outer query is aggregation query
 select (select count(inner_c) filter (where outer_c <> 0)
         from (values (1)) t0(inner_c))
 from (values (2),(3)) t1(outer_c)
 --
 31dab6cde71c2453
-== 351
+== 360
 -- inner query is aggregation query
 select
   (select max((select i.unique2 from tenk1 i where i.unique1 = o.unique1))
@@ -1857,7 +1908,7 @@ select
 from tenk1 o
 --
 c83cc2a10cb6d8d8
-== 352
+== 361
 -- outer query is aggregation query
 
 -- subquery in FILTER clause (PostgreSQL extension)
@@ -1865,40 +1916,40 @@ select sum(unique1) FILTER (WHERE
   unique1 IN (SELECT unique1 FROM onek where unique1 < 100)) FROM tenk1
 --
 70bfecd53e10dd1f
-== 353
+== 362
 -- exercise lots of aggregate parts with FILTER
 select aggfns(distinct a,b,c order by a,c using ~<~,b) filter (where a > 1)
     from (values (1,3,'foo'),(0,null,null),(2,2,'bar'),(3,1,'baz')) v(a,b,c),
     generate_series(1,2) i
 --
 552d24141b259300
-== 354
+== 363
 -- check handling of bare boolean Var in FILTER
 select max(0) filter (where b1) from bool_test
 --
 bf15fdaa3a83c9d9
-== 355
+== 364
 select (select max(0) filter (where b1)) from bool_test
 --
 36f66343978f539c
-== 356
+== 365
 -- check for correct detection of nested-aggregate errors in FILTER
 select max(unique1) filter (where sum(ten) > 0) from tenk1
 --
 a1982681ca3072e4
-== 357
+== 366
 select (select max(unique1) filter (where sum(ten) > 0) from int8_tbl) from tenk1
 --
 1c9660ee05db2299
-== 358
+== 367
 select max(unique1) filter (where bool_or(ten > 0)) from tenk1
 --
 3ba007002b0376c8
-== 359
+== 368
 select (select max(unique1) filter (where bool_or(ten > 0)) from int8_tbl) from tenk1
 --
 49d549eec933df5e
-== 360
+== 369
 -- ordered-set aggregates
 
 select p, percentile_cont(p) within group (order by x::float8)
@@ -1907,7 +1958,7 @@ from generate_series(1,5) x,
 group by p order by p
 --
 bc41228000f93de4
-== 361
+== 370
 select p, percentile_cont(p order by p) within group (order by x)  -- error
 from generate_series(1,5) x,
      (values (0::float8),(0.1),(0.25),(0.4),(0.5),(0.6),(0.75),(0.9),(1)) v(p)
@@ -1917,151 +1968,151 @@ ERROR: cannot use multiple ORDER BY clauses with WITHIN GROUP
 CURSORPOS: 41
 FILENAME: gram.y
 FUNCNAME: base_yyparse
-== 362
+== 371
 select p, sum() within group (order by x::float8)  -- error
 from generate_series(1,5) x,
      (values (0::float8),(0.1),(0.25),(0.4),(0.5),(0.6),(0.75),(0.9),(1)) v(p)
 group by p order by p
 --
 8b9fd33e467839c4
-== 363
+== 372
 select p, percentile_cont(p,p)  -- error
 from generate_series(1,5) x,
      (values (0::float8),(0.1),(0.25),(0.4),(0.5),(0.6),(0.75),(0.9),(1)) v(p)
 group by p order by p
 --
 9efbd6897b28eaa2
-== 364
+== 373
 select percentile_cont(0.5) within group (order by b) from aggtest
 --
 8bcf3703093be994
-== 365
+== 374
 select percentile_cont(0.5) within group (order by b), sum(b) from aggtest
 --
 fca8fbcc5ff958d4
-== 366
+== 375
 select percentile_cont(0.5) within group (order by thousand) from tenk1
 --
 edb400d585101bd3
-== 367
+== 376
 select percentile_disc(0.5) within group (order by thousand) from tenk1
 --
 61102a7b69e0a3b9
-== 368
+== 377
 select rank(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 --
 989741c89c0335b3
-== 369
+== 378
 select cume_dist(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 --
 f46aafcfaa35a673
-== 370
+== 379
 select percent_rank(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4),(5)) v(x)
 --
 823370904cebb28a
-== 371
+== 380
 select dense_rank(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 --
 8b26add089d3600a
-== 372
+== 381
 select percentile_disc(array[0,0.1,0.25,0.5,0.75,0.9,1]) within group (order by thousand)
 from tenk1
 --
 7c1c5686d19257bf
-== 373
+== 382
 select percentile_cont(array[0,0.25,0.5,0.75,1]) within group (order by thousand)
 from tenk1
 --
 2211f9a627b09c49
-== 374
+== 383
 select percentile_disc(array[[null,1,0.5],[0.75,0.25,null]]) within group (order by thousand)
 from tenk1
 --
 d2f252ee65ef8d0e
-== 375
+== 384
 select percentile_cont(array[0,1,0.25,0.75,0.5,1,0.3,0.32,0.35,0.38,0.4]) within group (order by x)
 from generate_series(1,6) x
 --
 e69e673ee3dda4fc
-== 376
+== 385
 select ten, mode() within group (order by string4) from tenk1 group by ten
 --
 e7afedd0319a754d
-== 377
+== 386
 select percentile_disc(array[0.25,0.5,0.75]) within group (order by x)
 from unnest('{fred,jim,fred,jack,jill,fred,jill,jim,jim,sheila,jim,sheila}'::text[]) u(x)
 --
 cfcfda2c7a6db389
-== 378
+== 387
 -- check collation propagates up in suitable cases:
 select pg_collation_for(percentile_disc(1) within group (order by x collate "POSIX"))
   from (values ('fred'),('jim')) v(x)
 --
 eec29b6c7f2a0e55
-== 379
+== 388
 -- ordered-set aggs created with CREATE AGGREGATE
 select test_rank(3) within group (order by x)
 from (values (1),(1),(2),(2),(3),(3),(4)) v(x)
 --
 a5763f028ce099a7
-== 380
+== 389
 select test_percentile_disc(0.5) within group (order by thousand) from tenk1
 --
 f4a7c72174d740fa
-== 381
+== 390
 -- ordered-set aggs can't use ungrouped vars in direct args:
 select rank(x) within group (order by x) from generate_series(1,5) x
 --
 f97a4228955d3f36
-== 382
+== 391
 -- outer-level agg can't use a grouped arg of a lower level, either:
 select array(select percentile_disc(a) within group (order by x)
                from (values (0.3),(0.7)) v(a) group by a)
   from generate_series(1,5) g(x)
 --
 595ba2a115abdad2
-== 383
+== 392
 -- agg in the direct args is a grouping violation, too:
 select rank(sum(x)) within group (order by x) from generate_series(1,5) x
 --
 110be76cff21c418
-== 384
+== 393
 -- hypothetical-set type unification and argument-count failures:
 select rank(3) within group (order by x) from (values ('fred'),('jim')) v(x)
 --
 989741c89c0335b3
-== 385
+== 394
 select rank(3) within group (order by stringu1,stringu2) from tenk1
 --
 38b9e66a1b50fbe7
-== 386
+== 395
 select rank('fred') within group (order by x) from generate_series(1,5) x
 --
 c0ef992c0441b085
-== 387
+== 396
 select rank('adam'::text collate "C") within group (order by x collate "POSIX")
   from (values ('fred'),('jim')) v(x)
 --
 8910186ee1a90a89
-== 388
+== 397
 -- hypothetical-set type unification successes:
 select rank('adam'::varchar) within group (order by x) from (values ('fred'),('jim')) v(x)
 --
 989741c89c0335b3
-== 389
+== 398
 select rank('3') within group (order by x) from generate_series(1,5) x
 --
 c0ef992c0441b085
-== 390
+== 399
 -- divide by zero check
 select percent_rank(0) within group (order by x) from generate_series(1,0) x
 --
 95d827589583e3fe
-== 391
+== 400
 -- deparse and multiple features:
 create view aggordview1 as
 select ten,
@@ -2072,53 +2123,53 @@ select ten,
  group by ten order by ten
 --
 490e44a866641c8b
-== 392
+== 401
 select pg_get_viewdef('aggordview1')
 --
 ab8a8d46fb75759f
-== 393
+== 402
 select * from aggordview1 order by ten
 --
 35d7dfdadff419f4
-== 394
+== 403
 drop view aggordview1
 --
 f459ec00e9b89748
-== 395
+== 404
 -- variadic aggregates
 select least_agg(q1,q2) from int8_tbl
 --
 d453428bf8d65d3d
-== 396
+== 405
 select least_agg(variadic array[q1,q2]) from int8_tbl
 --
 07776acf3ba90aac
-== 397
+== 406
 select cleast_agg(q1,q2) from int8_tbl
 --
 5f9e03db42721ea9
-== 398
+== 407
 select cleast_agg(4.5,f1) from int4_tbl
 --
 c42477e92cf9922f
-== 399
+== 408
 select cleast_agg(variadic array[4.5,f1]) from int4_tbl
 --
 17866fe1aab58c1b
-== 400
+== 409
 select pg_typeof(cleast_agg(variadic array[4.5,f1])) from int4_tbl
 --
 b0ca5479ef3e416d
-== 401
+== 410
 -- test aggregates with common transition functions share the same states
 begin work
 --
 b16b431979fc3e05
-== 402
+== 411
 create type avg_state as (total bigint, count bigint)
 --
 e342d595ca2e8dbc
-== 403
+== 412
 create or replace function avg_transfn(state avg_state, n int) returns avg_state as
 $$
 declare new_state avg_state;
@@ -2142,7 +2193,7 @@ end
 $$ language plpgsql
 --
 8b72439f12567f92
-== 404
+== 413
 create function avg_finalfn(state avg_state) returns int4 as
 $$
 begin
@@ -2155,7 +2206,7 @@ end
 $$ language plpgsql
 --
 3ba31b017dc61529
-== 405
+== 414
 create function sum_finalfn(state avg_state) returns int4 as
 $$
 begin
@@ -2168,7 +2219,7 @@ end
 $$ language plpgsql
 --
 2e11164c2c4fb60c
-== 406
+== 415
 create aggregate my_avg(int4)
 (
    stype = avg_state,
@@ -2177,7 +2228,7 @@ create aggregate my_avg(int4)
 )
 --
 d1e59f95a571947f
-== 407
+== 416
 create aggregate my_sum(int4)
 (
    stype = avg_state,
@@ -2186,37 +2237,37 @@ create aggregate my_sum(int4)
 )
 --
 6614d8bdfe116c34
-== 408
+== 417
 -- aggregate state should be shared as aggs are the same.
 select my_avg(one),my_avg(one) from (values(1),(3)) t(one)
 --
 ad801151a66e4f71
-== 409
+== 418
 -- aggregate state should be shared as transfn is the same for both aggs.
 select my_avg(one),my_sum(one) from (values(1),(3)) t(one)
 --
 3d346abd5a811e9d
-== 410
+== 419
 -- same as previous one, but with DISTINCT, which requires sorting the input.
 select my_avg(distinct one),my_sum(distinct one) from (values(1),(3),(1)) t(one)
 --
 94a6b087f2c99dd6
-== 411
+== 420
 -- shouldn't share states due to the distinctness not matching.
 select my_avg(distinct one),my_sum(one) from (values(1),(3)) t(one)
 --
 ffc37a8bcd10a25d
-== 412
+== 421
 -- shouldn't share states due to the filter clause not matching.
 select my_avg(one) filter (where one > 1),my_sum(one) from (values(1),(3)) t(one)
 --
 9a2e75c227b01630
-== 413
+== 422
 -- this should not share the state due to different input columns.
 select my_avg(one),my_sum(two) from (values(1,2),(3,4)) t(one,two)
 --
 4dec9781532375c2
-== 414
+== 423
 -- exercise cases where OSAs share state
 select
   percentile_cont(0.5) within group (order by a),
@@ -2224,14 +2275,14 @@ select
 from (values(1::float8),(3),(5),(7)) t(a)
 --
 bf34ebe880ab0cca
-== 415
+== 424
 select
   percentile_cont(0.25) within group (order by a),
   percentile_disc(0.5) within group (order by a)
 from (values(1::float8),(3),(5),(7)) t(a)
 --
 bf34ebe880ab0cca
-== 416
+== 425
 -- these can't share state currently
 select
   rank(4) within group (order by a),
@@ -2239,7 +2290,7 @@ select
 from (values(1),(3),(5),(7)) t(a)
 --
 ce8a5b0bf3a6f371
-== 417
+== 426
 -- test that aggs with the same sfunc and initcond share the same agg state
 create aggregate my_sum_init(int4)
 (
@@ -2250,7 +2301,7 @@ create aggregate my_sum_init(int4)
 )
 --
 3abf178601c60ca8
-== 418
+== 427
 create aggregate my_avg_init(int4)
 (
    stype = avg_state,
@@ -2260,7 +2311,7 @@ create aggregate my_avg_init(int4)
 )
 --
 751e10169a34c400
-== 419
+== 428
 create aggregate my_avg_init2(int4)
 (
    stype = avg_state,
@@ -2270,27 +2321,27 @@ create aggregate my_avg_init2(int4)
 )
 --
 9ec200e7d8f43b6e
-== 420
+== 429
 -- state should be shared if INITCONDs are matching
 select my_sum_init(one),my_avg_init(one) from (values(1),(3)) t(one)
 --
 5d8fbcefcfd27630
-== 421
+== 430
 -- Varying INITCONDs should cause the states not to be shared.
 select my_sum_init(one),my_avg_init2(one) from (values(1),(3)) t(one)
 --
 b6b7c152b7c90ab6
-== 422
+== 431
 rollback
 --
 a46081a556fda027
-== 423
+== 432
 -- test aggregate state sharing to ensure it works if one aggregate has a
 -- finalfn and the other one has none.
 begin work
 --
 b16b431979fc3e05
-== 424
+== 433
 create or replace function sum_transfn(state int4, n int4) returns int4 as
 $$
 declare new_state int4;
@@ -2312,7 +2363,7 @@ end
 $$ language plpgsql
 --
 79a93be4c981ce7e
-== 425
+== 434
 create function halfsum_finalfn(state int4) returns int4 as
 $$
 begin
@@ -2325,7 +2376,7 @@ end
 $$ language plpgsql
 --
 cc3b051cb27e0ee8
-== 426
+== 435
 create aggregate my_sum(int4)
 (
    stype = int4,
@@ -2333,7 +2384,7 @@ create aggregate my_sum(int4)
 )
 --
 2a4f2087c766f326
-== 427
+== 436
 create aggregate my_half_sum(int4)
 (
    stype = int4,
@@ -2342,16 +2393,16 @@ create aggregate my_half_sum(int4)
 )
 --
 d2cf76cabb1ab2b5
-== 428
+== 437
 -- Agg state should be shared even though my_sum has no finalfn
 select my_sum(one),my_half_sum(one) from (values(1),(2),(3),(4)) t(one)
 --
 91d938c53529bc3e
-== 429
+== 438
 rollback
 --
 a46081a556fda027
-== 430
+== 439
 -- test that the aggregate transition logic correctly handles
 -- transition / combine functions returning NULL
 
@@ -2359,7 +2410,7 @@ a46081a556fda027
 BEGIN
 --
 b16b431979fc3e05
-== 431
+== 440
 CREATE FUNCTION balkifnull(int8, int4)
 RETURNS int8
 STRICT
@@ -2372,7 +2423,7 @@ BEGIN
 END$$
 --
 d67b290d3b1ae36d
-== 432
+== 441
 CREATE AGGREGATE balk(int4)
 (
     SFUNC = balkifnull(int8, int4),
@@ -2382,15 +2433,15 @@ CREATE AGGREGATE balk(int4)
 )
 --
 0f87810036dfb897
-== 433
+== 442
 SELECT balk(hundred) FROM tenk1
 --
 060cdc29abd12345
-== 434
+== 443
 ROLLBACK
 --
 a46081a556fda027
-== 435
+== 444
 -- GROUP BY optimization by reordering GROUP BY clauses
 CREATE TABLE btg AS SELECT
   i % 10 AS x,
@@ -2400,90 +2451,90 @@ CREATE TABLE btg AS SELECT
 FROM generate_series(1, 100) AS i
 --
 07a22397f5909f09
-== 436
+== 445
 CREATE INDEX btg_x_y_idx ON btg(x, y)
 --
 961fc477f87e9833
-== 437
+== 446
 ANALYZE btg
 --
 753769e7c042961c
-== 438
+== 447
 SET enable_hashagg = off
 --
 a83598b3841af185
-== 439
+== 448
 SET enable_seqscan = off
 --
 b6355b32597ef7db
-== 440
+== 449
 -- Utilize the ordering of index scan to avoid a Sort operation
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM btg GROUP BY y, x
 --
 19441e291f764aa2
-== 441
+== 450
 -- Engage incremental sort
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM btg GROUP BY z, y, w, x
 --
 984e5ea65571acab
-== 442
+== 451
 -- Utilize the ordering of subquery scan to avoid a Sort operation
 EXPLAIN (COSTS OFF) SELECT count(*)
 FROM (SELECT * FROM btg ORDER BY x, y, w, z) AS q1
 GROUP BY w, x, z, y
 --
 4a8a2725c0becdaf
-== 443
+== 452
 -- Utilize the ordering of merge join to avoid a Sort operation
 SET enable_hashjoin = off
 --
 1c83d8645c9b8506
-== 444
+== 453
 SET enable_nestloop = off
 --
 1fa6f2b4831faf62
-== 445
+== 454
 EXPLAIN (COSTS OFF)
 SELECT count(*)
   FROM btg t1 JOIN btg t2 ON t1.w = t2.w AND t1.x = t2.x AND t1.z = t2.z
   GROUP BY t1.w, t1.z, t1.x
 --
 ff50e63b1f81a46a
-== 446
+== 455
 RESET enable_nestloop
 --
 5f2cc80fad5b2ba4
-== 447
+== 456
 RESET enable_hashjoin
 --
 e201b38c75630c5b
-== 448
+== 457
 -- Should work with and without GROUP-BY optimization
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM btg GROUP BY w, x, z, y ORDER BY y, x, z, w
 --
 d83e2b372ff38ac6
-== 449
+== 458
 -- Utilize incremental sort to make the ORDER BY rule a bit cheaper
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM btg GROUP BY w, x, y, z ORDER BY x*x, z
 --
 2a109a4a3fe79126
-== 450
+== 459
 -- Test the case where the number of incoming subtree path keys is more than
 -- the number of grouping keys.
 CREATE INDEX btg_y_x_w_idx ON btg(y, x, w)
 --
 f3b75f7e2080eb4f
-== 451
+== 460
 EXPLAIN (VERBOSE, COSTS OFF)
 SELECT y, x, array_agg(distinct w)
   FROM btg WHERE y < 0 GROUP BY x, y
 --
 56f8e1b976464f8a
-== 452
+== 461
 -- Ensure that we do not select the aggregate pathkeys instead of the grouping
 -- pathkeys
 CREATE TABLE group_agg_pk AS SELECT
@@ -2495,32 +2546,32 @@ CREATE TABLE group_agg_pk AS SELECT
 FROM generate_series(1,100) AS i
 --
 ce5c8d4882cc92e2
-== 453
+== 462
 ANALYZE group_agg_pk
 --
 95ce43d8fb09947f
-== 454
+== 463
 SET enable_nestloop = off
 --
 1fa6f2b4831faf62
-== 455
+== 464
 SET enable_hashjoin = off
 --
 1c83d8645c9b8506
-== 456
+== 465
 EXPLAIN (COSTS OFF)
 SELECT avg(c1.f ORDER BY c1.x, c1.y)
 FROM group_agg_pk c1 JOIN group_agg_pk c2 ON c1.x = c2.x
 GROUP BY c1.w, c1.z
 --
 5e38031574c5f00d
-== 457
+== 466
 SELECT avg(c1.f ORDER BY c1.x, c1.y)
 FROM group_agg_pk c1 JOIN group_agg_pk c2 ON c1.x = c2.x
 GROUP BY c1.w, c1.z
 --
 d5e4cca4b613bcc6
-== 458
+== 467
 -- Pathkeys, built in a subtree, can be used to optimize GROUP-BY clause
 -- ordering.  Also, here we check that it doesn't depend on the initial clause
 -- order in the GROUP-BY list.
@@ -2531,7 +2582,7 @@ SELECT c1.y,c1.x FROM group_agg_pk c1
 GROUP BY c1.y,c1.x,c2.x
 --
 005210db3656eb2b
-== 459
+== 468
 EXPLAIN (COSTS OFF)
 SELECT c1.y,c1.x FROM group_agg_pk c1
   JOIN group_agg_pk c2
@@ -2539,66 +2590,66 @@ SELECT c1.y,c1.x FROM group_agg_pk c1
 GROUP BY c1.y,c2.x,c1.x
 --
 0b491c82849b4812
-== 460
+== 469
 RESET enable_nestloop
 --
 5f2cc80fad5b2ba4
-== 461
+== 470
 RESET enable_hashjoin
 --
 e201b38c75630c5b
-== 462
+== 471
 DROP TABLE group_agg_pk
 --
 e4567bf03f896a9a
-== 463
+== 472
 -- Test the case where the ordering of the scan matches the ordering within the
 -- aggregate but cannot be found in the group-by list
 CREATE TABLE agg_sort_order (c1 int PRIMARY KEY, c2 int)
 --
 46b177fa4e5a2388
-== 464
+== 473
 CREATE UNIQUE INDEX agg_sort_order_c2_idx ON agg_sort_order(c2)
 --
 e027da2645b837c4
-== 465
+== 474
 INSERT INTO agg_sort_order SELECT i, i FROM generate_series(1,100)i
 --
 b0573368cc79bfd9
-== 466
+== 475
 ANALYZE agg_sort_order
 --
 0e4268296a1439aa
-== 467
+== 476
 EXPLAIN (COSTS OFF)
 SELECT array_agg(c1 ORDER BY c2),c2
 FROM agg_sort_order WHERE c2 < 100 GROUP BY c1 ORDER BY 2
 --
 396e9e5ee8e67165
-== 468
+== 477
 DROP TABLE agg_sort_order CASCADE
 --
 e2236ac83d491a2b
-== 469
+== 478
 DROP TABLE btg
 --
 1132b7e0a9e686db
-== 470
+== 479
 RESET enable_hashagg
 --
 b056ae859e494ea7
-== 471
+== 480
 RESET enable_seqscan
 --
 4dec036bbc151e13
-== 472
+== 481
 -- Secondly test the case of a parallel aggregate combiner function
 -- returning NULL. For that use normal transition function, but a
 -- combiner function returning NULL.
 BEGIN
 --
 b16b431979fc3e05
-== 473
+== 482
 CREATE FUNCTION balkifnull(int8, int8)
 RETURNS int8
 PARALLEL SAFE
@@ -2612,7 +2663,7 @@ BEGIN
 END$$
 --
 3c827d34fa6332e8
-== 474
+== 483
 CREATE AGGREGATE balk(int4)
 (
     SFUNC = int4_sum(int8, int4),
@@ -2623,37 +2674,37 @@ CREATE AGGREGATE balk(int4)
 )
 --
 d30a21eb83a6de9c
-== 475
+== 484
 -- force use of parallelism
 ALTER TABLE tenk1 set (parallel_workers = 4)
 --
 7f31e2e233487a2a
-== 476
+== 485
 SET LOCAL parallel_setup_cost=0
 --
 d9cb02a54700f76b
-== 477
+== 486
 SET LOCAL max_parallel_workers_per_gather=4
 --
 6be3b2d3095aefe1
-== 478
+== 487
 EXPLAIN (COSTS OFF) SELECT balk(hundred) FROM tenk1
 --
 63671f8dbe2fc000
-== 479
+== 488
 SELECT balk(hundred) FROM tenk1
 --
 060cdc29abd12345
-== 480
+== 489
 ROLLBACK
 --
 a46081a556fda027
-== 481
+== 490
 -- test multiple usage of an aggregate whose finalfn returns a R/W datum
 BEGIN
 --
 b16b431979fc3e05
-== 482
+== 491
 CREATE FUNCTION rwagg_sfunc(x anyarray, y anyarray) RETURNS anyarray
 LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN
@@ -2662,7 +2713,7 @@ END;
 $$
 --
 956dc4ff19d87b20
-== 483
+== 492
 CREATE FUNCTION rwagg_finalfunc(x anyarray) RETURNS anyarray
 LANGUAGE plpgsql STRICT IMMUTABLE AS $$
 DECLARE
@@ -2675,7 +2726,7 @@ END;
 $$
 --
 51363776f5115c1b
-== 484
+== 493
 CREATE AGGREGATE rwagg(anyarray) (
     STYPE = anyarray,
     SFUNC = rwagg_sfunc,
@@ -2683,7 +2734,7 @@ CREATE AGGREGATE rwagg(anyarray) (
 )
 --
 bb903df13bed04bb
-== 485
+== 494
 CREATE FUNCTION eatarray(x real[]) RETURNS real[]
 LANGUAGE plpgsql STRICT IMMUTABLE AS $$
 BEGIN
@@ -2693,44 +2744,44 @@ END;
 $$
 --
 0868a153336ca3df
-== 486
+== 495
 SELECT eatarray(rwagg(ARRAY[1.0::real])), eatarray(rwagg(ARRAY[1.0::real]))
 --
 d129d80d899b4fa9
-== 487
+== 496
 ROLLBACK
 --
 a46081a556fda027
-== 488
+== 497
 -- test coverage for aggregate combine/serial/deserial functions
 BEGIN
 --
 b16b431979fc3e05
-== 489
+== 498
 SET parallel_setup_cost = 0
 --
 bdfd9b27ecb1a774
-== 490
+== 499
 SET parallel_tuple_cost = 0
 --
 f62405e932b2ca70
-== 491
+== 500
 SET min_parallel_table_scan_size = 0
 --
 91a2578235f79133
-== 492
+== 501
 SET max_parallel_workers_per_gather = 4
 --
 c21d759ba810645f
-== 493
+== 502
 SET parallel_leader_participation = off
 --
 d8149e9e2a5a3218
-== 494
+== 503
 SET enable_indexonlyscan = off
 --
 47be5370954a5b0f
-== 495
+== 504
 -- variance(int4) covers numeric_poly_combine
 -- sum(int8) covers int8_avg_combine
 -- regr_count(float8, float8) covers int8inc_float8_float8 and aggregates with > 1 arg
@@ -2742,7 +2793,7 @@ FROM (SELECT * FROM tenk1
       UNION ALL SELECT * FROM tenk1) u
 --
 26d429b5eadf63e7
-== 496
+== 505
 SELECT variance(unique1::int4), sum(unique1::int8), regr_count(unique1::float8, unique1::float8)
 FROM (SELECT * FROM tenk1
       UNION ALL SELECT * FROM tenk1
@@ -2750,7 +2801,7 @@ FROM (SELECT * FROM tenk1
       UNION ALL SELECT * FROM tenk1) u
 --
 a25b8a9796f3c82d
-== 497
+== 506
 -- variance(int8) covers numeric_combine
 -- avg(numeric) covers numeric_avg_combine
 EXPLAIN (COSTS OFF, VERBOSE)
@@ -2761,7 +2812,7 @@ FROM (SELECT * FROM tenk1
       UNION ALL SELECT * FROM tenk1) u
 --
 0ddb4f8f5b7cf6cd
-== 498
+== 507
 SELECT variance(unique1::int8), avg(unique1::numeric)
 FROM (SELECT * FROM tenk1
       UNION ALL SELECT * FROM tenk1
@@ -2769,40 +2820,40 @@ FROM (SELECT * FROM tenk1
       UNION ALL SELECT * FROM tenk1) u
 --
 a8f1e87a96633deb
-== 499
+== 508
 ROLLBACK
 --
 a46081a556fda027
-== 500
+== 509
 -- test coverage for dense_rank
 SELECT dense_rank(x) WITHIN GROUP (ORDER BY x) FROM (VALUES (1),(1),(2),(2),(3),(3)) v(x) GROUP BY (x) ORDER BY 1
 --
 7ac2a90dcec3b5c9
-== 501
+== 510
 -- Ensure that the STRICT checks for aggregates does not take NULLness
 -- of ORDER BY columns into account. See bug report around
 -- 2a505161-2727-2473-7c46-591ed108ac52@email.cz
 SELECT min(x ORDER BY y) FROM (VALUES(1, NULL)) AS d(x,y)
 --
 a9c8ba91e70f8039
-== 502
+== 511
 SELECT min(x ORDER BY y) FROM (VALUES(1, 2)) AS d(x,y)
 --
 a9c8ba91e70f8039
-== 503
+== 512
 -- check collation-sensitive matching between grouping expressions
 select v||'a', case v||'a' when 'aa' then 1 else 0 end, count(*)
   from unnest(array['a','b']) u(v)
  group by v||'a' order by 1
 --
 e138fc65351fb42b
-== 504
+== 513
 select v||'a', case when v||'a' = 'aa' then 1 else 0 end, count(*)
   from unnest(array['a','b']) u(v)
  group by v||'a' order by 1
 --
 face6014a0cc4f0d
-== 505
+== 514
 |--
 -- Hash Aggregation Spill tests
 |--
@@ -2810,26 +2861,26 @@ face6014a0cc4f0d
 set enable_sort=false
 --
 dbc5616b4af60b97
-== 506
+== 515
 set work_mem='64kB'
 --
 8a6e71e5b3e06483
-== 507
+== 516
 select unique1, count(*), sum(twothousand) from tenk1
 group by unique1
 having sum(fivethous) > 4975
 order by sum(twothousand)
 --
 dae98ebb0f123faf
-== 508
+== 517
 set work_mem to default
 --
 42da79a4b621d97f
-== 509
+== 518
 set enable_sort to default
 --
 a73f8c73e816b96c
-== 510
+== 519
 |--
 -- Compare results between plans using sorting and plans using hash
 -- aggregation. Force spilling in both cases by setting work_mem low.
@@ -2838,47 +2889,47 @@ a73f8c73e816b96c
 set work_mem='64kB'
 --
 8a6e71e5b3e06483
-== 511
+== 520
 create table agg_data_2k as
 select g from generate_series(0, 1999) g
 --
 1965dd75e4a16832
-== 512
+== 521
 analyze agg_data_2k
 --
 3a5806908ac02d1d
-== 513
+== 522
 create table agg_data_20k as
 select g from generate_series(0, 19999) g
 --
 2130522e8dfbae66
-== 514
+== 523
 analyze agg_data_20k
 --
 30c0ac1dd5cc41f1
-== 515
+== 524
 -- Produce results with sorting.
 
 set enable_hashagg = false
 --
 a83598b3841af185
-== 516
+== 525
 set jit_above_cost = 0
 --
 0e330e7816b408f4
-== 517
+== 526
 explain (costs off)
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
   from agg_data_20k group by g%10000
 --
 19e71bed00d02264
-== 518
+== 527
 create table agg_group_1 as
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
   from agg_data_20k group by g%10000
 --
 260dbe923ad56166
-== 519
+== 528
 create table agg_group_2 as
 select * from
   (values (100), (300), (500)) as r(a),
@@ -2891,49 +2942,49 @@ select * from
     group by g/2) as s
 --
 91f807d91bebd63d
-== 520
+== 529
 set jit_above_cost to default
 --
 8f1a3a3f24f8e575
-== 521
+== 530
 create table agg_group_3 as
 select (g/2)::numeric as c1, sum(7::int4) as c2, count(*) as c3
   from agg_data_2k group by g/2
 --
 f56e770e73fcb839
-== 522
+== 531
 create table agg_group_4 as
 select (g/2)::numeric as c1, array_agg(g::numeric) as c2, count(*) as c3
   from agg_data_2k group by g/2
 --
 d0a2f79dabde501e
-== 523
+== 532
 -- Produce results with hash aggregation
 
 set enable_hashagg = true
 --
 a83598b3841af185
-== 524
+== 533
 set enable_sort = false
 --
 dbc5616b4af60b97
-== 525
+== 534
 set jit_above_cost = 0
 --
 0e330e7816b408f4
-== 526
+== 535
 explain (costs off)
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
   from agg_data_20k group by g%10000
 --
 19e71bed00d02264
-== 527
+== 536
 create table agg_hash_1 as
 select g%10000 as c1, sum(g::numeric) as c2, count(*) as c3
   from agg_data_20k group by g%10000
 --
 367e0d854cc5bf68
-== 528
+== 537
 create table agg_hash_2 as
 select * from
   (values (100), (300), (500)) as r(a),
@@ -2946,31 +2997,31 @@ select * from
     group by g/2) as s
 --
 ae7fb03593804f86
-== 529
+== 538
 set jit_above_cost to default
 --
 8f1a3a3f24f8e575
-== 530
+== 539
 create table agg_hash_3 as
 select (g/2)::numeric as c1, sum(7::int4) as c2, count(*) as c3
   from agg_data_2k group by g/2
 --
 9730cdf62dbb05b4
-== 531
+== 540
 create table agg_hash_4 as
 select (g/2)::numeric as c1, array_agg(g::numeric) as c2, count(*) as c3
   from agg_data_2k group by g/2
 --
 f982b2c65638d710
-== 532
+== 541
 set enable_sort = true
 --
 dbc5616b4af60b97
-== 533
+== 542
 set work_mem to default
 --
 42da79a4b621d97f
-== 534
+== 543
 -- Compare group aggregation results to hash aggregation results
 
 (select * from agg_hash_1 except select * from agg_group_1)
@@ -2978,53 +3029,53 @@ set work_mem to default
 (select * from agg_group_1 except select * from agg_hash_1)
 --
 e9bc919ebb1f7b24
-== 535
+== 544
 (select * from agg_hash_2 except select * from agg_group_2)
   union all
 (select * from agg_group_2 except select * from agg_hash_2)
 --
 51cd9285b936f64c
-== 536
+== 545
 (select * from agg_hash_3 except select * from agg_group_3)
   union all
 (select * from agg_group_3 except select * from agg_hash_3)
 --
 7b243724a862d07f
-== 537
+== 546
 (select * from agg_hash_4 except select * from agg_group_4)
   union all
 (select * from agg_group_4 except select * from agg_hash_4)
 --
 a8299c5bec0e282d
-== 538
+== 547
 drop table agg_group_1
 --
 9f2c6d9ed932f355
-== 539
+== 548
 drop table agg_group_2
 --
 b65d64a5116f53e1
-== 540
+== 549
 drop table agg_group_3
 --
 87b514ff8b651be4
-== 541
+== 550
 drop table agg_group_4
 --
 8b1b14ee7e47775f
-== 542
+== 551
 drop table agg_hash_1
 --
 62e0026e5e7723aa
-== 543
+== 552
 drop table agg_hash_2
 --
 a2588cec41c2a9fb
-== 544
+== 553
 drop table agg_hash_3
 --
 ba5cbffc63cfdd00
-== 545
+== 554
 drop table agg_hash_4
 --
 c300759e3b7491cb

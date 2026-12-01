@@ -1,4 +1,4 @@
-// Ported from postgres_deparse.c (libpg_query 18.0.0).
+// Ported from postgres_deparse.c (libpg_query 18.1.0).
 // DDL: operator families, CREATE TABLE, constraints, indexes, DROP.
 package deparse
 

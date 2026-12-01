@@ -37,6 +37,50 @@ COPY x (a, b, c, d, e) from stdin;
 
 -- non-existent column in column list: should fail
 COPY x (xyz) from stdin;
+
+-- redundant options
+COPY x from stdin (format CSV, FORMAT CSV);
+COPY x from stdin (freeze off, freeze on);
+COPY x from stdin (delimiter ',', delimiter ',');
+COPY x from stdin (null ' ', null ' ');
+COPY x from stdin (header off, header on);
+COPY x from stdin (quote ':', quote ':');
+COPY x from stdin (escape ':', escape ':');
+COPY x from stdin (force_quote (a), force_quote *);
+COPY x from stdin (force_not_null (a), force_not_null (b));
+COPY x from stdin (force_null (a), force_null (b));
+COPY x from stdin (convert_selectively (a), convert_selectively (b));
+COPY x from stdin (encoding 'sql_ascii', encoding 'sql_ascii');
+COPY x from stdin (on_error ignore, on_error ignore);
+COPY x from stdin (log_verbosity default, log_verbosity verbose);
+
+-- incorrect options
+COPY x from stdin (format BINARY, delimiter ',');
+COPY x from stdin (format BINARY, null 'x');
+COPY x from stdin (format BINARY, on_error ignore);
+COPY x from stdin (on_error unsupported);
+COPY x from stdin (format TEXT, force_quote(a));
+COPY x from stdin (format TEXT, force_quote *);
+COPY x from stdin (format CSV, force_quote(a));
+COPY x from stdin (format CSV, force_quote *);
+COPY x from stdin (format TEXT, force_not_null(a));
+COPY x from stdin (format TEXT, force_not_null *);
+COPY x to stdout (format CSV, force_not_null(a));
+COPY x to stdout (format CSV, force_not_null *);
+COPY x from stdin (format TEXT, force_null(a));
+COPY x from stdin (format TEXT, force_null *);
+COPY x to stdout (format CSV, force_null(a));
+COPY x to stdout (format CSV, force_null *);
+COPY x to stdout (format BINARY, on_error unsupported);
+COPY x from stdin (log_verbosity unsupported);
+COPY x from stdin with (reject_limit 1);
+COPY x from stdin with (on_error ignore, reject_limit 0);
+
+-- too many columns in column list: should fail
+COPY x (a, b, c, d, e, d, c) from stdin;
+
+-- missing data: should fail
+COPY x from stdin;
 COPY x from stdin;
 COPY x from stdin;
 
@@ -56,6 +100,51 @@ COPY x from stdin WHERE a = 50004;
 COPY x from stdin WHERE a > 60003;
 
 COPY x from stdin WHERE f > 60003;
+
+COPY x from stdin WHERE a = max(x.b);
+
+COPY x from stdin WHERE a IN (SELECT 1 FROM x);
+
+COPY x from stdin WHERE a IN (generate_series(1,5));
+
+COPY x from stdin WHERE a = row_number() over(b);
+
+
+-- check results of copy in
+SELECT * FROM x;
+
+-- check copy out
+COPY x TO stdout;
+COPY x (c, e) TO stdout;
+COPY x (b, e) TO stdout WITH NULL 'I''m null';
+
+CREATE TEMP TABLE y (
+	col1 text,
+	col2 text
+);
+
+INSERT INTO y VALUES ('Jackson, Sam', E'\\h');
+INSERT INTO y VALUES ('It is "perfect".',E'\t');
+INSERT INTO y VALUES ('', NULL);
+
+COPY y TO stdout WITH CSV;
+COPY y TO stdout WITH CSV QUOTE '''' DELIMITER '|';
+COPY y TO stdout WITH CSV FORCE QUOTE col2 ESCAPE E'\\' ENCODING 'sql_ascii';
+COPY y TO stdout WITH CSV FORCE QUOTE *;
+
+-- Repeat above tests with new 9.0 option syntax
+
+COPY y TO stdout (FORMAT CSV);
+COPY y TO stdout (FORMAT CSV, QUOTE '''', DELIMITER '|');
+COPY y TO stdout (FORMAT CSV, FORCE_QUOTE (col2), ESCAPE E'\\');
+COPY y TO stdout (FORMAT CSV, FORCE_QUOTE *);
+
+
+--test that we read consecutive LFs properly
+
+CREATE TEMP TABLE testnl (a int, b text, c int);
+
+COPY testnl FROM stdin CSV;
 
 -- test end of copy marker
 CREATE TEMP TABLE testeoc (a text);
@@ -162,6 +251,14 @@ ROLLBACK;
 -- should fail with "not referenced by COPY" error
 BEGIN;
 COPY forcetest (d, e) FROM STDIN WITH (FORMAT csv, FORCE_NOT_NULL(b));
+ROLLBACK;
+-- should fail with "not referenced by COPY" error
+BEGIN;
+COPY forcetest (d, e) FROM STDIN WITH (FORMAT csv, FORCE_NULL(b));
+ROLLBACK;
+-- should succeed with no effect ("b" remains an empty string, "c" remains NULL)
+BEGIN;
+COPY forcetest (a, b, c) FROM STDIN WITH (FORMAT csv, FORCE_NOT_NULL *, FORCE_NULL *);
 COMMIT;
 SELECT b, c FROM forcetest WHERE a = 4;
 -- should succeed with effect ("b" remains an empty string)
@@ -177,6 +274,22 @@ SELECT b, c FROM forcetest WHERE a = 6;
 -- should fail with "conflicting or redundant options" error
 BEGIN;
 COPY forcetest (a, b, c) FROM STDIN WITH (FORMAT csv, FORCE_NOT_NULL *, FORCE_NOT_NULL(b));
+ROLLBACK;
+-- should fail with "conflicting or redundant options" error
+BEGIN;
+COPY forcetest (a, b, c) FROM STDIN WITH (FORMAT csv, FORCE_NULL *, FORCE_NULL(b));
+ROLLBACK;
+
+
+-- test case with whole-row Var in a check constraint
+create table check_con_tbl (f1 int);
+create function check_con_function(check_con_tbl) returns bool as $$
+begin
+  raise notice 'input = %', row_to_json($1);
+  return $1.f1 > 0;
+end $$ language plpgsql immutable;
+alter table check_con_tbl add check (check_con_function(check_con_tbl.*));
+copy check_con_tbl from stdin;
 copy check_con_tbl from stdin;
 select * from check_con_tbl;
 
@@ -342,6 +455,22 @@ truncate copy_default;
 -- DEFAULT cannot be used in binary mode
 copy copy_default from stdin with (format binary, default '\D');
 
+-- DEFAULT cannot be new line nor carriage return
+copy copy_default from stdin with (default E'\n');
+copy copy_default from stdin with (default E'\r');
+
+-- DELIMITER cannot appear in DEFAULT spec
+copy copy_default from stdin with (delimiter ';', default 'test;test');
+
+-- CSV quote cannot appear in DEFAULT spec
+copy copy_default from stdin with (format csv, quote '"', default 'test"test');
+
+-- NULL and DEFAULT spec must be different
+copy copy_default from stdin with (default '\N');
+
+-- cannot use DEFAULT marker in column that has no DEFAULT value
+copy copy_default from stdin with (default '\D');
+
 copy copy_default from stdin with (format csv, default '\D');
 
 -- The DEFAULT marker must be unquoted and unescaped or it's not recognized
@@ -373,7 +502,7 @@ truncate copy_default;
 -- DEFAULT cannot be used in COPY TO
 copy (select 1 as test) TO stdout with (default '\D');
 --
-ERROR: "unterminated dollar-quoted string at or near \"$$\nBEGIN\n  INSERT INTO instead_of_insert_tbl (name) VALUES (NEW.str);\n\nSELECT * FROM instead_of_insert_tbl;\n\n-- Test of COPY optimization with view using INSTEAD OF INSERT\n-- trigger when relation is created in the same transaction as\n-- when COPY is executed.\nBEGIN;\nCREATE VIEW instead_of_insert_tbl_view_2 as select ''::text as str;\nCREATE TRIGGER trig_instead_of_insert_tbl_view_2\n  INSTEAD OF INSERT ON instead_of_insert_tbl_view_2\n  FOR EACH ROW EXECUTE PROCEDURE fun_instead_of_insert_tbl();\n\nCOPY instead_of_insert_tbl_view_2 FROM stdin;\n\nSELECT * FROM instead_of_insert_tbl;\nCOMMIT;\n\n-- tests for on_error option\nCREATE TABLE check_ign_err (n int, m int[], k int);\nCOPY check_ign_err FROM STDIN WITH (on_error stop);\n\n-- want context for notices\n\nCOPY check_ign_err FROM STDIN WITH (on_error ignore, log_verbosity verbose);\n\n-- tests for on_error option with log_verbosity and null constraint via domain\nCREATE DOMAIN dcheck_ign_err2 varchar(15) NOT NULL;\nCREATE TABLE check_ign_err2 (n int, m int[], k int, l dcheck_ign_err2);\nCOPY check_ign_err2 FROM STDIN WITH (on_error ignore, log_verbosity verbose);\nCOPY check_ign_err2 FROM STDIN WITH (on_error ignore, log_verbosity silent);\n\n-- reset context choice\n\nSELECT * FROM check_ign_err;\n\nSELECT * FROM check_ign_err2;\n\n-- test datatype error that can't be handled as soft: should fail\nCREATE TABLE hard_err(foo widget);\nCOPY hard_err FROM STDIN WITH (on_error ignore);\n\n-- test missing data: should fail\nCOPY check_ign_err FROM STDIN WITH (on_error ignore);\n\n-- test extra data: should fail\nCOPY check_ign_err FROM STDIN WITH (on_error ignore);\n\n-- tests for reject_limit option\nCOPY check_ign_err FROM STDIN WITH (on_error ignore, reject_limit 3);\n\nCOPY check_ign_err FROM STDIN WITH (on_error ignore, reject_limit 4);\n\n-- clean up\nDROP TABLE forcetest;\nDROP TABLE vistest;\nDROP FUNCTION truncate_in_subxact();\nDROP TABLE x, y;\nDROP TABLE rls_t1 CASCADE;\nDROP ROLE regress_rls_copy_user;\nDROP ROLE regress_rls_copy_user_colperms;\nDROP FUNCTION fn_x_before();\nDROP FUNCTION fn_x_after();\nDROP TABLE instead_of_insert_tbl;\nDROP VIEW instead_of_insert_tbl_view;\nDROP VIEW instead_of_insert_tbl_view_2;\nDROP FUNCTION fun_instead_of_insert_tbl();\nDROP TABLE check_ign_err;\nDROP TABLE check_ign_err2;\nDROP DOMAIN dcheck_ign_err2;\nDROP TABLE hard_err;\n\n--\n-- COPY FROM ... DEFAULT\n--\n\ncreate temp table copy_default (\n\tid integer primary key,\n\ttext_value text not null default 'test',\n\tts_value timestamp without time zone not null default '2022-07-05'\n);\n\n-- if DEFAULT is not specified, then the marker will be regular data\ncopy copy_default from stdin;\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\ncopy copy_default from stdin with (format csv);\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\n-- DEFAULT cannot be used in binary mode\ncopy copy_default from stdin with (format binary, default '\\D');\n\ncopy copy_default from stdin with (format csv, default '\\D');\n\n-- The DEFAULT marker must be unquoted and unescaped or it's not recognized\ncopy copy_default from stdin with (default '\\D');\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\ncopy copy_default from stdin with (format csv, default '\\D');\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\n-- successful usage of DEFAULT option in COPY\ncopy copy_default from stdin with (default '\\D');\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\ncopy copy_default from stdin with (format csv, default '\\D');\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\n-- DEFAULT cannot be used in COPY TO\ncopy (select 1 as test) TO stdout with (default '\\D');\""
-CURSORPOS: 6024
+ERROR: "unterminated dollar-quoted string at or near \"$$\nBEGIN\n  INSERT INTO instead_of_insert_tbl (name) VALUES (NEW.str);\n\nSELECT * FROM instead_of_insert_tbl;\n\n-- Test of COPY optimization with view using INSTEAD OF INSERT\n-- trigger when relation is created in the same transaction as\n-- when COPY is executed.\nBEGIN;\nCREATE VIEW instead_of_insert_tbl_view_2 as select ''::text as str;\nCREATE TRIGGER trig_instead_of_insert_tbl_view_2\n  INSTEAD OF INSERT ON instead_of_insert_tbl_view_2\n  FOR EACH ROW EXECUTE PROCEDURE fun_instead_of_insert_tbl();\n\nCOPY instead_of_insert_tbl_view_2 FROM stdin;\n\nSELECT * FROM instead_of_insert_tbl;\nCOMMIT;\n\n-- tests for on_error option\nCREATE TABLE check_ign_err (n int, m int[], k int);\nCOPY check_ign_err FROM STDIN WITH (on_error stop);\n\n-- want context for notices\n\nCOPY check_ign_err FROM STDIN WITH (on_error ignore, log_verbosity verbose);\n\n-- tests for on_error option with log_verbosity and null constraint via domain\nCREATE DOMAIN dcheck_ign_err2 varchar(15) NOT NULL;\nCREATE TABLE check_ign_err2 (n int, m int[], k int, l dcheck_ign_err2);\nCOPY check_ign_err2 FROM STDIN WITH (on_error ignore, log_verbosity verbose);\nCOPY check_ign_err2 FROM STDIN WITH (on_error ignore, log_verbosity silent);\n\n-- reset context choice\n\nSELECT * FROM check_ign_err;\n\nSELECT * FROM check_ign_err2;\n\n-- test datatype error that can't be handled as soft: should fail\nCREATE TABLE hard_err(foo widget);\nCOPY hard_err FROM STDIN WITH (on_error ignore);\n\n-- test missing data: should fail\nCOPY check_ign_err FROM STDIN WITH (on_error ignore);\n\n-- test extra data: should fail\nCOPY check_ign_err FROM STDIN WITH (on_error ignore);\n\n-- tests for reject_limit option\nCOPY check_ign_err FROM STDIN WITH (on_error ignore, reject_limit 3);\n\nCOPY check_ign_err FROM STDIN WITH (on_error ignore, reject_limit 4);\n\n-- clean up\nDROP TABLE forcetest;\nDROP TABLE vistest;\nDROP FUNCTION truncate_in_subxact();\nDROP TABLE x, y;\nDROP TABLE rls_t1 CASCADE;\nDROP ROLE regress_rls_copy_user;\nDROP ROLE regress_rls_copy_user_colperms;\nDROP FUNCTION fn_x_before();\nDROP FUNCTION fn_x_after();\nDROP TABLE instead_of_insert_tbl;\nDROP VIEW instead_of_insert_tbl_view;\nDROP VIEW instead_of_insert_tbl_view_2;\nDROP FUNCTION fun_instead_of_insert_tbl();\nDROP TABLE check_ign_err;\nDROP TABLE check_ign_err2;\nDROP DOMAIN dcheck_ign_err2;\nDROP TABLE hard_err;\n\n--\n-- COPY FROM ... DEFAULT\n--\n\ncreate temp table copy_default (\n\tid integer primary key,\n\ttext_value text not null default 'test',\n\tts_value timestamp without time zone not null default '2022-07-05'\n);\n\n-- if DEFAULT is not specified, then the marker will be regular data\ncopy copy_default from stdin;\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\ncopy copy_default from stdin with (format csv);\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\n-- DEFAULT cannot be used in binary mode\ncopy copy_default from stdin with (format binary, default '\\D');\n\n-- DEFAULT cannot be new line nor carriage return\ncopy copy_default from stdin with (default E'\\n');\ncopy copy_default from stdin with (default E'\\r');\n\n-- DELIMITER cannot appear in DEFAULT spec\ncopy copy_default from stdin with (delimiter ';', default 'test;test');\n\n-- CSV quote cannot appear in DEFAULT spec\ncopy copy_default from stdin with (format csv, quote '\"', default 'test\"test');\n\n-- NULL and DEFAULT spec must be different\ncopy copy_default from stdin with (default '\\N');\n\n-- cannot use DEFAULT marker in column that has no DEFAULT value\ncopy copy_default from stdin with (default '\\D');\n\ncopy copy_default from stdin with (format csv, default '\\D');\n\n-- The DEFAULT marker must be unquoted and unescaped or it's not recognized\ncopy copy_default from stdin with (default '\\D');\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\ncopy copy_default from stdin with (format csv, default '\\D');\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\n-- successful usage of DEFAULT option in COPY\ncopy copy_default from stdin with (default '\\D');\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\ncopy copy_default from stdin with (format csv, default '\\D');\n\nselect id, text_value, ts_value from copy_default;\n\ntruncate copy_default;\n\n-- DEFAULT cannot be used in COPY TO\ncopy (select 1 as test) TO stdout with (default '\\D');\""
+CURSORPOS: 9872
 FILENAME: scan.l
 FUNCNAME: scanner_yyerror

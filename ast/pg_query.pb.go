@@ -19143,6 +19143,7 @@ type DefElem struct {
 	Arg           *Node                  `protobuf:"bytes,3,opt,name=arg,proto3" json:"arg,omitempty"`
 	Defaction     DefElemAction          `protobuf:"varint,4,opt,name=defaction,proto3,enum=pg_query.DefElemAction" json:"defaction,omitempty"`
 	Location      int32                  `protobuf:"varint,5,opt,name=location,proto3" json:"location,omitempty"`
+	ArgLocation   int32                  `protobuf:"varint,6,opt,name=arg_location,proto3" json:"arg_location,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -19208,6 +19209,13 @@ func (x *DefElem) GetDefaction() DefElemAction {
 func (x *DefElem) GetLocation() int32 {
 	if x != nil {
 		return x.Location
+	}
+	return 0
+}
+
+func (x *DefElem) GetArgLocation() int32 {
+	if x != nil {
+		return x.ArgLocation
 	}
 	return 0
 }
@@ -29317,11 +29325,12 @@ func (x *RuleStmt) GetReplace() bool {
 }
 
 type NotifyStmt struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Conditionname string                 `protobuf:"bytes,1,opt,name=conditionname,proto3" json:"conditionname,omitempty"`
-	Payload       string                 `protobuf:"bytes,2,opt,name=payload,proto3" json:"payload,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Conditionname   string                 `protobuf:"bytes,1,opt,name=conditionname,proto3" json:"conditionname,omitempty"`
+	Payload         string                 `protobuf:"bytes,2,opt,name=payload,proto3" json:"payload,omitempty"`
+	PayloadLocation int32                  `protobuf:"varint,3,opt,name=payload_location,proto3" json:"payload_location,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *NotifyStmt) Reset() {
@@ -29366,6 +29375,13 @@ func (x *NotifyStmt) GetPayload() string {
 		return x.Payload
 	}
 	return ""
+}
+
+func (x *NotifyStmt) GetPayloadLocation() int32 {
+	if x != nil {
+		return x.PayloadLocation
+	}
+	return 0
 }
 
 type ListenStmt struct {
@@ -31761,13 +31777,14 @@ func (x *AlterPublicationStmt) GetAction() AlterPublicationAction {
 }
 
 type CreateSubscriptionStmt struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Subname       string                 `protobuf:"bytes,1,opt,name=subname,proto3" json:"subname,omitempty"`
-	Conninfo      string                 `protobuf:"bytes,2,opt,name=conninfo,proto3" json:"conninfo,omitempty"`
-	Publication   []*Node                `protobuf:"bytes,3,rep,name=publication,proto3" json:"publication,omitempty"`
-	Options       []*Node                `protobuf:"bytes,4,rep,name=options,proto3" json:"options,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Subname          string                 `protobuf:"bytes,1,opt,name=subname,proto3" json:"subname,omitempty"`
+	Conninfo         string                 `protobuf:"bytes,2,opt,name=conninfo,proto3" json:"conninfo,omitempty"`
+	Publication      []*Node                `protobuf:"bytes,3,rep,name=publication,proto3" json:"publication,omitempty"`
+	Options          []*Node                `protobuf:"bytes,4,rep,name=options,proto3" json:"options,omitempty"`
+	ConninfoLocation int32                  `protobuf:"varint,5,opt,name=conninfo_location,proto3" json:"conninfo_location,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *CreateSubscriptionStmt) Reset() {
@@ -31828,15 +31845,23 @@ func (x *CreateSubscriptionStmt) GetOptions() []*Node {
 	return nil
 }
 
+func (x *CreateSubscriptionStmt) GetConninfoLocation() int32 {
+	if x != nil {
+		return x.ConninfoLocation
+	}
+	return 0
+}
+
 type AlterSubscriptionStmt struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          AlterSubscriptionType  `protobuf:"varint,1,opt,name=kind,proto3,enum=pg_query.AlterSubscriptionType" json:"kind,omitempty"`
-	Subname       string                 `protobuf:"bytes,2,opt,name=subname,proto3" json:"subname,omitempty"`
-	Conninfo      string                 `protobuf:"bytes,3,opt,name=conninfo,proto3" json:"conninfo,omitempty"`
-	Publication   []*Node                `protobuf:"bytes,4,rep,name=publication,proto3" json:"publication,omitempty"`
-	Options       []*Node                `protobuf:"bytes,5,rep,name=options,proto3" json:"options,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Kind             AlterSubscriptionType  `protobuf:"varint,1,opt,name=kind,proto3,enum=pg_query.AlterSubscriptionType" json:"kind,omitempty"`
+	Subname          string                 `protobuf:"bytes,2,opt,name=subname,proto3" json:"subname,omitempty"`
+	Conninfo         string                 `protobuf:"bytes,3,opt,name=conninfo,proto3" json:"conninfo,omitempty"`
+	Publication      []*Node                `protobuf:"bytes,4,rep,name=publication,proto3" json:"publication,omitempty"`
+	Options          []*Node                `protobuf:"bytes,5,rep,name=options,proto3" json:"options,omitempty"`
+	ConninfoLocation int32                  `protobuf:"varint,6,opt,name=conninfo_location,proto3" json:"conninfo_location,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AlterSubscriptionStmt) Reset() {
@@ -31902,6 +31927,13 @@ func (x *AlterSubscriptionStmt) GetOptions() []*Node {
 		return x.Options
 	}
 	return nil
+}
+
+func (x *AlterSubscriptionStmt) GetConninfoLocation() int32 {
+	if x != nil {
+		return x.ConninfoLocation
+	}
+	return 0
 }
 
 type DropSubscriptionStmt struct {
@@ -33450,13 +33482,14 @@ const file_pg_query_proto_rawDesc = "" +
 	"\aopclass\x18\x05 \x03(\v2\x0e.pg_query.NodeR\aopclass\x120\n" +
 	"\vopclassopts\x18\x06 \x03(\v2\x0e.pg_query.NodeR\vopclassopts\x12/\n" +
 	"\bordering\x18\a \x01(\x0e2\x13.pg_query.SortByDirR\bordering\x12=\n" +
-	"\x0enulls_ordering\x18\b \x01(\x0e2\x15.pg_query.SortByNullsR\x0enulls_ordering\"\xbc\x01\n" +
+	"\x0enulls_ordering\x18\b \x01(\x0e2\x15.pg_query.SortByNullsR\x0enulls_ordering\"\xe0\x01\n" +
 	"\aDefElem\x12\"\n" +
 	"\fdefnamespace\x18\x01 \x01(\tR\fdefnamespace\x12\x18\n" +
 	"\adefname\x18\x02 \x01(\tR\adefname\x12 \n" +
 	"\x03arg\x18\x03 \x01(\v2\x0e.pg_query.NodeR\x03arg\x125\n" +
 	"\tdefaction\x18\x04 \x01(\x0e2\x17.pg_query.DefElemActionR\tdefaction\x12\x1a\n" +
-	"\blocation\x18\x05 \x01(\x05R\blocation\"\xb5\x01\n" +
+	"\blocation\x18\x05 \x01(\x05R\blocation\x12\"\n" +
+	"\farg_location\x18\x06 \x01(\x05R\farg_location\"\xb5\x01\n" +
 	"\rLockingClause\x12/\n" +
 	"\vlocked_rels\x18\x01 \x03(\v2\x0e.pg_query.NodeR\n" +
 	"lockedRels\x128\n" +
@@ -34443,11 +34476,12 @@ const file_pg_query_proto_rawDesc = "" +
 	"\x05event\x18\x04 \x01(\x0e2\x11.pg_query.CmdTypeR\x05event\x12\x18\n" +
 	"\ainstead\x18\x05 \x01(\bR\ainstead\x12(\n" +
 	"\aactions\x18\x06 \x03(\v2\x0e.pg_query.NodeR\aactions\x12\x18\n" +
-	"\areplace\x18\a \x01(\bR\areplace\"L\n" +
+	"\areplace\x18\a \x01(\bR\areplace\"x\n" +
 	"\n" +
 	"NotifyStmt\x12$\n" +
 	"\rconditionname\x18\x01 \x01(\tR\rconditionname\x12\x18\n" +
-	"\apayload\x18\x02 \x01(\tR\apayload\"2\n" +
+	"\apayload\x18\x02 \x01(\tR\apayload\x12*\n" +
+	"\x10payload_location\x18\x03 \x01(\x05R\x10payload_location\"2\n" +
 	"\n" +
 	"ListenStmt\x12$\n" +
 	"\rconditionname\x18\x01 \x01(\tR\rconditionname\"4\n" +
@@ -34627,18 +34661,20 @@ const file_pg_query_proto_rawDesc = "" +
 	"pubobjects\x18\x03 \x03(\v2\x0e.pg_query.NodeR\n" +
 	"pubobjects\x12&\n" +
 	"\x0efor_all_tables\x18\x04 \x01(\bR\x0efor_all_tables\x128\n" +
-	"\x06action\x18\x05 \x01(\x0e2 .pg_query.AlterPublicationActionR\x06action\"\xaa\x01\n" +
+	"\x06action\x18\x05 \x01(\x0e2 .pg_query.AlterPublicationActionR\x06action\"\xd8\x01\n" +
 	"\x16CreateSubscriptionStmt\x12\x18\n" +
 	"\asubname\x18\x01 \x01(\tR\asubname\x12\x1a\n" +
 	"\bconninfo\x18\x02 \x01(\tR\bconninfo\x120\n" +
 	"\vpublication\x18\x03 \x03(\v2\x0e.pg_query.NodeR\vpublication\x12(\n" +
-	"\aoptions\x18\x04 \x03(\v2\x0e.pg_query.NodeR\aoptions\"\xde\x01\n" +
+	"\aoptions\x18\x04 \x03(\v2\x0e.pg_query.NodeR\aoptions\x12,\n" +
+	"\x11conninfo_location\x18\x05 \x01(\x05R\x11conninfo_location\"\x8c\x02\n" +
 	"\x15AlterSubscriptionStmt\x123\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1f.pg_query.AlterSubscriptionTypeR\x04kind\x12\x18\n" +
 	"\asubname\x18\x02 \x01(\tR\asubname\x12\x1a\n" +
 	"\bconninfo\x18\x03 \x01(\tR\bconninfo\x120\n" +
 	"\vpublication\x18\x04 \x03(\v2\x0e.pg_query.NodeR\vpublication\x12(\n" +
-	"\aoptions\x18\x05 \x03(\v2\x0e.pg_query.NodeR\aoptions\"\x84\x01\n" +
+	"\aoptions\x18\x05 \x03(\v2\x0e.pg_query.NodeR\aoptions\x12,\n" +
+	"\x11conninfo_location\x18\x06 \x01(\x05R\x11conninfo_location\"\x84\x01\n" +
 	"\x14DropSubscriptionStmt\x12\x18\n" +
 	"\asubname\x18\x01 \x01(\tR\asubname\x12\x1e\n" +
 	"\n" +

@@ -369,48 +369,112 @@ select p from gist_tbl order by circle(p,1) <-> point(0,0) limit 1
 --
 select p from gist_tbl order by circle(p,$1) <-> point($2,$3) limit $4
 == 054
--- Force an index build using buffering.
-create index gist_tbl_box_index_forcing_buffering on gist_tbl using gist (p)
-  with (buffering=on, fillfactor=50)
+-- Test that an index-only scan deforms the tuple it reconstructs with the
+-- descriptor the AM formed it with, not the scan slot's descriptor.
+create temp table gist_ios_tupdesc (a inet, r numrange)
 --
--- Force an index build using buffering.
-create index gist_tbl_box_index_forcing_buffering on gist_tbl using gist (p)
-  with (buffering=on, fillfactor=50)
+-- Test that an index-only scan deforms the tuple it reconstructs with the
+-- descriptor the AM formed it with, not the scan slot's descriptor.
+create temp table gist_ios_tupdesc (a inet, r numrange)
 == 055
--- Clean up
-reset enable_seqscan
+-- range_ops forms its tuples using the opclass input type, the polymorphic
+-- anyrange (alignment 'd'), while the scan slot uses the actual range type
+-- numrange (alignment 'i').  A buggy implementation will incorrectly access
+-- the r/numrange column at the wrong offset.
+|--
+-- The range bounds are made long so the value needs a four-byte varlena
+-- header; shorter values get a one-byte header and are stored without
+-- alignment padding, which would mask the problem.
+insert into gist_ios_tupdesc
+values (
+        '::1', -- shifts "r" datum value to differing offset
+        numrange(repeat('7', 200)::numeric, repeat('8', 200)::numeric))
 --
--- Clean up
-reset enable_seqscan
+-- range_ops forms its tuples using the opclass input type, the polymorphic
+-- anyrange (alignment 'd'), while the scan slot uses the actual range type
+-- numrange (alignment 'i').  A buggy implementation will incorrectly access
+-- the r/numrange column at the wrong offset.
+|--
+-- The range bounds are made long so the value needs a four-byte varlena
+-- header; shorter values get a one-byte header and are stored without
+-- alignment padding, which would mask the problem.
+insert into gist_ios_tupdesc
+values (
+        $1, -- shifts "r" datum value to differing offset
+        numrange(repeat($2, $3)::numeric, repeat($4, $5)::numeric))
 == 056
-reset enable_bitmapscan
+create index on gist_ios_tupdesc using gist (a inet_ops, r)
 --
-reset enable_bitmapscan
+create index on gist_ios_tupdesc using gist (a inet_ops, r)
 == 057
-reset enable_indexonlyscan
+vacuum analyze gist_ios_tupdesc
 --
-reset enable_indexonlyscan
+vacuum analyze gist_ios_tupdesc
 == 058
-drop table gist_tbl
+explain (costs off)
+select lower(r) = repeat('7', 200)::numeric as lower_ok,
+       upper(r) = repeat('8', 200)::numeric as upper_ok
+  from gist_ios_tupdesc where r && numrange(null, null)
 --
-drop table gist_tbl
+explain (costs off)
+select lower(r) = repeat($1, $2)::numeric as lower_ok,
+       upper(r) = repeat($3, $4)::numeric as upper_ok
+  from gist_ios_tupdesc where r && numrange($5, $6)
 == 059
--- test an unlogged table, mostly to get coverage of gistbuildempty
-create unlogged table gist_tbl (b box)
+select lower(r) = repeat('7', 200)::numeric as lower_ok,
+       upper(r) = repeat('8', 200)::numeric as upper_ok
+  from gist_ios_tupdesc where r && numrange(null, null)
 --
--- test an unlogged table, mostly to get coverage of gistbuildempty
-create unlogged table gist_tbl (b box)
+select lower(r) = repeat($1, $2)::numeric as lower_ok,
+       upper(r) = repeat($3, $4)::numeric as upper_ok
+  from gist_ios_tupdesc where r && numrange($5, $6)
 == 060
+drop table gist_ios_tupdesc
+--
+drop table gist_ios_tupdesc
+== 061
+-- Force an index build using buffering.
+create index gist_tbl_box_index_forcing_buffering on gist_tbl using gist (p)
+  with (buffering=on, fillfactor=50)
+--
+-- Force an index build using buffering.
+create index gist_tbl_box_index_forcing_buffering on gist_tbl using gist (p)
+  with (buffering=on, fillfactor=50)
+== 062
+-- Clean up
+reset enable_seqscan
+--
+-- Clean up
+reset enable_seqscan
+== 063
+reset enable_bitmapscan
+--
+reset enable_bitmapscan
+== 064
+reset enable_indexonlyscan
+--
+reset enable_indexonlyscan
+== 065
+drop table gist_tbl
+--
+drop table gist_tbl
+== 066
+-- test an unlogged table, mostly to get coverage of gistbuildempty
+create unlogged table gist_tbl (b box)
+--
+-- test an unlogged table, mostly to get coverage of gistbuildempty
+create unlogged table gist_tbl (b box)
+== 067
 create index gist_tbl_box_index on gist_tbl using gist (b)
 --
 create index gist_tbl_box_index on gist_tbl using gist (b)
-== 061
+== 068
 insert into gist_tbl
   select box(point(0.05*i, 0.05*i)) from generate_series(0,10) as i
 --
 insert into gist_tbl
   select box(point($1*i, $2*i)) from generate_series($3,$4) as i
-== 062
+== 069
 drop table gist_tbl
 --
 drop table gist_tbl

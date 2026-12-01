@@ -88,14 +88,18 @@ type rangeVarCtx struct {
 type aliasKV struct{ key, value string }
 
 type state struct {
-	rangeVars         []rangeVarCtx
-	tables            []*ast.SummaryResult_Table
-	aliases           []aliasKV
-	cteNames          []string
-	functions         []*ast.SummaryResult_Function
-	filterColumns     []*ast.SummaryResult_FilterColumn
-	statementTypes    []string
-	saveFilterColumns bool
+	rangeVars []rangeVarCtx
+	tables    []*ast.SummaryResult_Table
+	aliases   []aliasKV
+	cteNames  []string
+	// cteSelfReferenceRangeVars is cte_self_reference_range_vars: range vars
+	// inside a non-recursive CTE's own definition that carry its name (and
+	// so name a real relation; see handleWithClause).
+	cteSelfReferenceRangeVars []*ast.RangeVar
+	functions                 []*ast.SummaryResult_Function
+	filterColumns             []*ast.SummaryResult_FilterColumn
+	statementTypes            []string
+	saveFilterColumns         bool
 }
 
 // addRangeVar is add_range_var (pg_query_summary.c): wrap a FROM-clause item
@@ -157,9 +161,6 @@ func (s *state) walk(item any) bool {
 	}
 
 	switch v := c.(type) {
-	case *ast.CommonTableExpr:
-		s.cteNames = append(s.cteNames, v.Ctename)
-
 	case *ast.CallStmt:
 		if v.Funccall != nil {
 			return s.walk(v.Funccall)
@@ -174,6 +175,9 @@ func (s *state) walk(item any) bool {
 		if s.saveFilterColumns {
 			return true
 		}
+
+		s.handleWithClause(v.WithClause)
+
 		if v.Op == ast.SetOperation_SETOP_NONE {
 			s.addRangeVarList(v.FromClause, ast.SummaryResult_Select)
 		}
@@ -191,16 +195,20 @@ func (s *state) walk(item any) bool {
 		}
 
 	case *ast.InsertStmt:
+		s.handleWithClause(v.WithClause)
 		s.addRangeVar(v.Relation, ast.SummaryResult_DML)
 
 	case *ast.UpdateStmt:
+		s.handleWithClause(v.WithClause)
 		s.addRangeVar(v.Relation, ast.SummaryResult_DML)
 		s.addRangeVarList(v.FromClause, ast.SummaryResult_Select)
 
 	case *ast.MergeStmt:
+		s.handleWithClause(v.WithClause)
 		s.addRangeVar(v.Relation, ast.SummaryResult_DML)
 
 	case *ast.DeleteStmt:
+		s.handleWithClause(v.WithClause)
 		s.addRangeVar(v.Relation, ast.SummaryResult_DML)
 		s.addRangeVarList(v.UsingClause, ast.SummaryResult_Select)
 
@@ -384,13 +392,93 @@ func (s *state) cteNamesInclude(relname string) bool {
 	return false
 }
 
-// handleRangeVar is handle_range_var: emit a table (unless the name is a CTE)
-// and an alias entry.
+// cteSelfReferenceWalker is cte_self_reference_walker: records the range
+// vars inside a CTE's own definition that carry the CTE's own name.
+func (s *state) cteSelfReferenceWalker(ctename string) func(any) bool {
+	var walker func(any) bool
+	walker = func(item any) bool {
+		c := rawwalk.Concrete(item)
+		if rawwalk.IsNil(c) {
+			return false
+		}
+		if rv, ok := c.(*ast.RangeVar); ok {
+			// Schema-qualified names never refer to a CTE.
+			if rv.Schemaname == "" && rv.Relname != "" && rv.Relname == ctename {
+				s.cteSelfReferenceRangeVars = append(s.cteSelfReferenceRangeVars, rv)
+			}
+		}
+		return rawwalk.WalkChildren(item, walker)
+	}
+	return walker
+}
+
+// handleWithClause is handle_with_clause (libpg_query 18.1.0): records the
+// CTE names a WITH clause defines, plus the range vars inside a CTE's own
+// definition that carry the CTE's own name: a non-recursive CTE is not
+// visible inside its own definition, so those name a real relation, like the
+// first "users" in
+//
+//	WITH users AS (SELECT * FROM users) SELECT * FROM users
+//
+// Runs before descending into the statement, so that the CTE names of
+// enclosing scopes are known when a nested WITH clause is reached.
+func (s *state) handleWithClause(with *ast.WithClause) {
+	if with == nil {
+		return
+	}
+	for _, item := range with.Ctes {
+		cte := item.GetCommonTableExpr()
+		if cte == nil {
+			continue
+		}
+		// A NULL ctename can't come out of the grammar; proto3 can't tell
+		// it from "", which can't either.
+
+		// WITH RECURSIVE does make a CTE visible to itself, and a name that
+		// already is a visible CTE from an enclosing scope keeps resolving
+		// to that CTE inside this definition.
+		if !with.Recursive && cte.Ctequery != nil && !s.cteNamesInclude(cte.Ctename) {
+			s.cteSelfReferenceWalker(cte.Ctename)(cte.Ctequery)
+		}
+
+		s.cteNames = append(s.cteNames, cte.Ctename)
+	}
+}
+
+// cteSelfReferenceRangeVarsInclude is cte_self_reference_range_vars_include
+// (pointer identity, as in the C list scan).
+func (s *state) cteSelfReferenceRangeVarsInclude(rv *ast.RangeVar) bool {
+	for _, r := range s.cteSelfReferenceRangeVars {
+		if r == rv {
+			return true
+		}
+	}
+	return false
+}
+
+// isCteReference is is_cte_reference: only plain (SELECT-style) references
+// can resolve to a CTE; DML targets and DDL always name a real relation.
+func (s *state) isCteReference(rv *ast.RangeVar, context ast.SummaryResult_Context) bool {
+	if context != ast.SummaryResult_Select {
+		return false
+	}
+	// Schema-qualified names always refer to a relation.
+	if rv.Schemaname != "" {
+		return false
+	}
+	if !s.cteNamesInclude(rv.Relname) {
+		return false
+	}
+	return !s.cteSelfReferenceRangeVarsInclude(rv)
+}
+
+// handleRangeVar is handle_range_var: emit a table (unless it is a CTE
+// reference) and an alias entry.
 func (s *state) handleRangeVar(rv *ast.RangeVar, context ast.SummaryResult_Context) {
 	if rv == nil {
 		return
 	}
-	if !s.cteNamesInclude(rv.Relname) {
+	if !s.isCteReference(rv, context) {
 		s.tables = append(s.tables, &ast.SummaryResult_Table{
 			Name:       rangeVarToName(rv),
 			SchemaName: rv.Schemaname,

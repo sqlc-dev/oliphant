@@ -7,11 +7,20 @@ import (
 // makefuncs.c: makeDefElem
 func makeDefElem(name string, arg *ast.Node, location int32) *ast.Node {
 	return &ast.Node{Node: &ast.Node_DefElem{DefElem: &ast.DefElem{
-		Defname:   name,
-		Arg:       arg,
-		Defaction: ast.DefElemAction_DEFELEM_UNSPEC,
-		Location:  location,
+		Defname:     name,
+		Arg:         arg,
+		Defaction:   ast.DefElemAction_DEFELEM_UNSPEC,
+		Location:    location,
+		ArgLocation: -1, // libpg_query patch 15
 	}}}
+}
+
+// withArgLocation sets a DefElem's arg_location, for the gram.y actions that
+// libpg_query's patch 15 extends with `$$->arg_location = @N;` (the location
+// of the option's string constant, which pg_query_normalize replaces).
+func withArgLocation(n *ast.Node, location int32) *ast.Node {
+	n.GetDefElem().ArgLocation = location
+	return n
 }
 
 // makefuncs.c: makeJsonTablePathSpec

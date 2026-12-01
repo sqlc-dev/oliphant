@@ -1,4 +1,4 @@
-// Ported from postgres_deparse.c (libpg_query 18.0.0).
+// Ported from postgres_deparse.c (libpg_query 18.1.0).
 // Clause helpers: any_name, expression lists, target lists, from lists.
 package deparse
 
@@ -40,7 +40,7 @@ func deparseAnyNameSkipLast(st *state, parts []*ast.Node) {
 func deparseFuncExpr(st *state, node *ast.Node, ctx nodeContext) {
 	switch {
 	case node.GetFuncCall() != nil:
-		deparseFuncCall(st, node.GetFuncCall(), ctx)
+		deparseFuncCall(st, node.GetFuncCall())
 	case node.GetSqlvalueFunction() != nil:
 		deparseSQLValueFunction(st, node.GetSqlvalueFunction())
 	case node.GetMinMaxExpr() != nil:
@@ -77,17 +77,24 @@ func deparseExpr(st *state, node *ast.Node, ctx nodeContext) {
 		node.GetParamRef() != nil,
 		node.GetAIndirection() != nil,
 		node.GetCaseExpr() != nil,
-		node.GetSubLink() != nil,
 		node.GetAArrayExpr() != nil,
 		node.GetRowExpr() != nil,
 		node.GetGroupingFunc() != nil:
 		deparseCExpr(st, node)
+	case node.GetSubLink() != nil:
+		// Not always a "c_expr" (e.g. "x = ANY (...)"), so don't go through deparseCExpr
+		deparseSubLink(st, node.GetSubLink())
 	case node.GetTypeCast() != nil:
 		deparseTypeCast(st, node.GetTypeCast(), contextNone)
 	case node.GetCollateClause() != nil:
 		deparseCollateClause(st, node.GetCollateClause())
 	case node.GetAExpr() != nil:
-		deparseAExpr(st, node.GetAExpr(), contextAExpr)
+		// Operands of A_Expr nodes in "b_expr" positions must be valid "b_expr" as well
+		if ctx == contextBExpr {
+			deparseAExpr(st, node.GetAExpr(), contextBExpr)
+		} else {
+			deparseAExpr(st, node.GetAExpr(), contextAExpr)
+		}
 	case node.GetBoolExpr() != nil:
 		deparseBoolExpr(st, node.GetBoolExpr())
 	case node.GetNullTest() != nil:
@@ -128,29 +135,19 @@ func deparseExpr(st *state, node *ast.Node, ctx nodeContext) {
 }
 
 func deparseBExpr(st *state, node *ast.Node) {
-	if node.GetXmlExpr() != nil {
-		deparseXmlExpr(st, node.GetXmlExpr(), contextNone)
+	if node == nil || node.Node == nil {
+		st.errorf("deparse: unexpected NULL node in deparseBExpr")
+	}
+
+	if needsParensAsBExpr(node) {
+		st.appendChar('(')
+		// Because we wrap this in parenthesis, the expression inside follows "a_expr" parser rules
+		deparseExpr(st, node, contextAExpr)
+		st.appendChar(')')
 		return
 	}
 
-	if node.GetAExpr() != nil {
-		a_expr := node.GetAExpr()
-		// Other kinds are handled by "c_expr", with parens added around them
-		if a_expr.Kind == ast.A_Expr_Kind_AEXPR_OP || a_expr.Kind == ast.A_Expr_Kind_AEXPR_DISTINCT || a_expr.Kind == ast.A_Expr_Kind_AEXPR_NOT_DISTINCT {
-			deparseAExpr(st, a_expr, contextNone)
-			return
-		}
-	}
-
-	if node.GetBoolExpr() != nil {
-		bool_expr := node.GetBoolExpr()
-		if bool_expr.Boolop == ast.BoolExprType_NOT_EXPR {
-			deparseBoolExpr(st, bool_expr)
-			return
-		}
-	}
-
-	deparseCExpr(st, node)
+	deparseExpr(st, node, contextBExpr)
 }
 
 func deparseAexprConst(st *state, node *ast.Node) {
@@ -166,6 +163,13 @@ func deparseAexprConst(st *state, node *ast.Node) {
 }
 
 func deparseCExpr(st *state, node *ast.Node) {
+	if needsParensAsCExpr(node) {
+		st.appendChar('(')
+		deparseExpr(st, node, contextAExpr)
+		st.appendChar(')')
+		return
+	}
+
 	switch {
 	case node.GetColumnRef() != nil:
 		deparseColumnRef(st, node.GetColumnRef())
@@ -490,7 +494,7 @@ func deparseCommonFuncOptItem(st *state, def_elem *ast.DefElem) {
 	} else if def_elem.Defname == "support" {
 		st.appendString("SUPPORT ")
 		deparseAnyName(st, def_elem.Arg.GetList().Items)
-	} else if def_elem.Defname == "set" && def_elem.Arg.GetVariableSetStmt() != nil { // FunctionSetResetClause
+	} else if def_elem.Defname == "set" && def_elem.Arg != nil && def_elem.Arg.GetVariableSetStmt() != nil { // FunctionSetResetClause
 		deparseVariableSetStmt(st, def_elem.Arg.GetVariableSetStmt())
 	} else if def_elem.Defname == "parallel" {
 		st.appendString("PARALLEL ")
@@ -1022,7 +1026,7 @@ func deparseXmlNamespaceList(st *state, l []*ast.Node) {
 			st.appendString("DEFAULT ")
 		}
 
-		deparseExpr(st, res_target.Val, contextNone /* b_expr */)
+		deparseBExpr(st, res_target.Val)
 
 		if res_target.Name != "" {
 			st.appendString(" AS ")

@@ -1,5 +1,5 @@
 // Package deparse ports libpg_query's postgres_deparse.c at the pinned
-// 18.0.0, targeting the protobuf structs directly.
+// 18.1.0, targeting the protobuf structs directly.
 //
 // This file is the deparser state machinery: nesting levels, part groups and
 // parts (postgres_deparse.c's DeparseState). The machinery exists for the
@@ -35,6 +35,7 @@ const (
 	contextInsertRelation
 	contextInsertSelect
 	contextAExpr
+	contextBExpr
 	contextCreateType
 	contextAlterType
 	contextAlterDomain

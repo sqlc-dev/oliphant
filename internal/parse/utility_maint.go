@@ -270,11 +270,11 @@ func (p *parser) parseDoStmt() *ast.Node {
 		switch tok.Kind {
 		case ast.Token_SCONST:
 			p.next()
-			n.Args = append(n.Args, makeDefElem("as", nStr(tok.Str), tok.Start))
+			n.Args = append(n.Args, withArgLocation(makeDefElem("as", nStr(tok.Str), tok.Start), tok.Start))
 			continue
 		case ast.Token_LANGUAGE:
 			p.next()
-			n.Args = append(n.Args, makeDefElem("language", nStr(p.nonReservedWordOrSconst()), tok.Start))
+			n.Args = append(n.Args, p.languageDefElem(tok.Start))
 			continue
 		}
 		if n.Args == nil {

@@ -1,4 +1,4 @@
-// Ported from postgres_deparse.c (libpg_query 18.0.0).
+// Ported from postgres_deparse.c (libpg_query 18.1.0).
 // FROM/WHERE clauses, SELECT, function calls, window definitions, A_Expr.
 package deparse
 
@@ -150,7 +150,7 @@ func deparseSetClauseList(st *state, target_list []*ast.Node) {
 func deparseFuncExprWindowless(st *state, node *ast.Node) {
 	switch {
 	case node.GetFuncCall() != nil:
-		deparseFuncCall(st, node.GetFuncCall(), contextNone /* we don't know which kind of expression */)
+		deparseFuncCall(st, node.GetFuncCall())
 	case node.GetSqlvalueFunction() != nil:
 		deparseSQLValueFunction(st, node.GetSqlvalueFunction())
 	case node.GetTypeCast() != nil:
@@ -179,6 +179,7 @@ func deparseIndexElem(st *state, index_elem *ast.IndexElem) {
 		deparseColId(st, index_elem.Name)
 		st.appendChar(' ')
 	} else if index_elem.Expr != nil {
+		is_func_expr := false
 		switch {
 		// Simple function calls can be written without wrapping parens
 		case index_elem.Expr.GetFuncCall() != nil, // func_application
@@ -187,9 +188,14 @@ func deparseIndexElem(st *state, index_elem *ast.IndexElem) {
 			index_elem.Expr.GetMinMaxExpr() != nil,       // func_expr_common_subexpr
 			index_elem.Expr.GetXmlExpr() != nil,          // func_expr_common_subexpr
 			index_elem.Expr.GetXmlSerialize() != nil:     // func_expr_common_subexpr
+			is_func_expr = true
+		}
+
+		// Some function call nodes are output using operator syntax (e.g. "x AT TIME ZONE y"), and need parens
+		if is_func_expr && !needsParensAsCExpr(index_elem.Expr) {
 			deparseFuncExprWindowless(st, index_elem.Expr)
 			st.appendString(" ")
-		default:
+		} else {
 			st.appendChar('(')
 			deparseExpr(st, index_elem.Expr, contextAExpr)
 			st.appendString(") ")
@@ -535,7 +541,7 @@ func deparseSelectStmt(st *state, stmt *ast.SelectStmt, ctx nodeContext) {
 		} else if stmt.LimitOption == ast.LimitOption_LIMIT_OPTION_WITH_TIES {
 			deparseCExpr(st, stmt.LimitCount)
 		} else {
-			deparseExpr(st, stmt.LimitCount, contextNone /* c_expr */)
+			deparseExpr(st, stmt.LimitCount, contextAExpr)
 		}
 
 		st.appendChar(' ')
@@ -654,7 +660,7 @@ func deparseAConst(st *state, a_const *ast.A_Const) {
 	deparseValue(st, val, contextConstant)
 }
 
-func deparseFuncCall(st *state, func_call *ast.FuncCall, ctx nodeContext) {
+func deparseFuncCall(st *state, func_call *ast.FuncCall) {
 	if len(func_call.Funcname) == 2 &&
 		strVal(func_call.Funcname[0]) == "pg_catalog" &&
 		strVal(func_call.Funcname[1]) == "overlay" &&
@@ -760,20 +766,17 @@ func deparseFuncCall(st *state, func_call *ast.FuncCall, ctx nodeContext) {
 		/*
 		 * "OVERLAPS" is a keyword on its own merit, and only accepts the
 		 * keyword parameter style when its called as a keyword, not as a regular function (i.e. pg_catalog.overlaps)
-		 * format: (start_1, end_1) overlaps (start_2, end_2)
+		 * format: (start_1, end_1) OVERLAPS (start_2, end_2)
 		 */
 		st.appendChar('(')
 		deparseExpr(st, func_call.Args[0], contextAExpr)
 		st.appendString(", ")
 		deparseExpr(st, func_call.Args[1], contextAExpr)
-		st.appendString(") ")
-
-		st.appendString("overlaps ")
-		st.appendChar('(')
+		st.appendString(") OVERLAPS (")
 		deparseExpr(st, func_call.Args[2], contextAExpr)
 		st.appendString(", ")
 		deparseExpr(st, func_call.Args[3], contextAExpr)
-		st.appendString(") ")
+		st.appendChar(')')
 		return
 	} else if func_call.Funcformat == ast.CoercionForm_COERCE_SQL_SYNTAX &&
 		len(func_call.Funcname) == 2 &&
@@ -822,30 +825,14 @@ func deparseFuncCall(st *state, func_call *ast.FuncCall, ctx nodeContext) {
 			e = func_call.Args[1]
 		}
 
-		// If we're not inside an a_expr context, we must add wrapping parenthesis around the AT ... syntax
-		if ctx != contextAExpr {
-			st.appendChar('(')
-		}
-
-		if e.GetAExpr() != nil {
-			st.appendChar('(')
-		}
-
-		deparseExpr(st, e, contextAExpr)
-
-		if e.GetAExpr() != nil {
-			st.appendChar(')')
-		}
+		// Note that callers outside of an "a_expr" context add parens around this (see needsParensAsBExpr)
+		deparseExprOperand(st, e, precAt, operandLeft, contextAExpr)
 
 		if isLocal {
 			st.appendString(" AT LOCAL")
 		} else {
 			st.appendString(" AT TIME ZONE ")
-			deparseExpr(st, func_call.Args[0], contextAExpr)
-		}
-
-		if ctx != contextAExpr {
-			st.appendChar(')')
+			deparseExprOperand(st, func_call.Args[0], precAt, operandRight, contextAExpr)
 		}
 
 		return
@@ -875,7 +862,7 @@ func deparseFuncCall(st *state, func_call *ast.FuncCall, ctx nodeContext) {
 		 * "IS NORMALIZED" is a keyword on its own merit, and only accepts the
 		 * keyword parameter style when its called as a keyword, not as a regular function (i.e. pg_catalog.is_normalized)
 		 */
-		deparseExpr(st, func_call.Args[0], contextAExpr)
+		deparseExprOperand(st, func_call.Args[0], precIs, operandLeft, contextAExpr)
 		st.appendString(" IS ")
 		if len(func_call.Args) == 2 {
 			aconst := func_call.Args[1].GetAConst()
@@ -889,9 +876,9 @@ func deparseFuncCall(st *state, func_call *ast.FuncCall, ctx nodeContext) {
 		strVal(func_call.Funcname[1]) == "xmlexists" &&
 		len(func_call.Args) == 2 {
 		st.appendString("xmlexists (")
-		deparseExpr(st, func_call.Args[0], contextNone /* c_expr */)
+		deparseCExpr(st, func_call.Args[0])
 		st.appendString(" PASSING ")
-		deparseExpr(st, func_call.Args[1], contextNone /* c_expr */)
+		deparseCExpr(st, func_call.Args[1])
 		st.appendChar(')')
 		return
 	} else if func_call.Funcformat == ast.CoercionForm_COERCE_SQL_SYNTAX &&
@@ -1088,7 +1075,8 @@ func deparseSubLink(st *state, sub_link *ast.SubLink) {
 		st.appendChar(')')
 		return
 	case ast.SubLinkType_ALL_SUBLINK:
-		deparseExpr(st, sub_link.Testexpr, contextAExpr)
+		// The left operand gets compared against the operator token, not the precedence of the whole rule
+		deparseExprOperand(st, sub_link.Testexpr, getSubqueryOperatorPrecedence(sub_link.OperName), operandLeft, contextAExpr)
 		st.appendChar(' ')
 		deparseSubqueryOp(st, sub_link.OperName)
 		st.appendString(" ALL (")
@@ -1096,7 +1084,11 @@ func deparseSubLink(st *state, sub_link *ast.SubLink) {
 		st.appendChar(')')
 		return
 	case ast.SubLinkType_ANY_SUBLINK:
-		deparseExpr(st, sub_link.Testexpr, contextAExpr)
+		if len(sub_link.OperName) > 0 {
+			deparseExprOperand(st, sub_link.Testexpr, getSubqueryOperatorPrecedence(sub_link.OperName), operandLeft, contextAExpr)
+		} else {
+			deparseExprOperand(st, sub_link.Testexpr, precBetween /* IN */, operandLeft, contextAExpr)
+		}
 		if len(sub_link.OperName) > 0 {
 			st.appendChar(' ')
 			deparseSubqueryOp(st, sub_link.OperName)
@@ -1130,80 +1122,51 @@ func deparseSubLink(st *state, sub_link *ast.SubLink) {
 	}
 }
 
-func needsParensAsBExpr(node *ast.Node) bool {
-	if node == nil {
-		return false
-	}
-	return node.GetBoolExpr() != nil || node.GetBooleanTest() != nil || node.GetNullTest() != nil || node.GetAExpr() != nil
-}
-
 func deparseAExpr(st *state, a_expr *ast.A_Expr, ctx nodeContext) {
-	need_lexpr_parens := needsParensAsBExpr(a_expr.Lexpr)
-	need_rexpr_parens := needsParensAsBExpr(a_expr.Rexpr)
+	if a_expr.Rexpr == nil {
+		st.errorf("deparse: unexpected NULL rexpr in A_Expr")
+	}
+
+	prec := getExprPrecedence(&ast.Node{Node: &ast.Node_AExpr{AExpr: a_expr}})
 
 	switch a_expr.Kind {
 	case ast.A_Expr_Kind_AEXPR_OP: /* normal operator */
-		{
-			if a_expr.Lexpr != nil {
-				if need_lexpr_parens {
-					st.appendChar('(')
-				}
-				deparseExpr(st, a_expr.Lexpr, ctx)
-				if need_lexpr_parens {
-					st.appendChar(')')
-				}
-				st.appendChar(' ')
-			}
-			deparseQualOp(st, a_expr.Name)
-			if a_expr.Rexpr != nil {
-				st.appendChar(' ')
-				if need_rexpr_parens {
-					st.appendChar('(')
-				}
-				deparseExpr(st, a_expr.Rexpr, ctx)
-				if need_rexpr_parens {
-					st.appendChar(')')
-				}
-			}
+		if a_expr.Lexpr != nil {
+			deparseExprOperand(st, a_expr.Lexpr, prec, operandLeft, ctx)
+			st.appendChar(' ')
+		}
+		deparseQualOp(st, a_expr.Name)
+		if a_expr.Rexpr != nil {
+			st.appendChar(' ')
+			deparseExprOperand(st, a_expr.Rexpr, prec, operandRight, ctx)
 		}
 		return
 	case ast.A_Expr_Kind_AEXPR_OP_ANY: /* scalar op ANY (array) */
-		deparseExpr(st, a_expr.Lexpr, ctx)
+		// The left operand gets compared against the operator token, not the precedence of the whole rule
+		deparseExprOperand(st, a_expr.Lexpr, getSubqueryOperatorPrecedence(a_expr.Name), operandLeft, ctx)
 		st.appendChar(' ')
 		deparseSubqueryOp(st, a_expr.Name)
 		st.appendString(" ANY(")
-		deparseExpr(st, a_expr.Rexpr, ctx)
+		deparseExpr(st, a_expr.Rexpr, contextAExpr)
 		st.appendChar(')')
 		return
 	case ast.A_Expr_Kind_AEXPR_OP_ALL: /* scalar op ALL (array) */
-		deparseExpr(st, a_expr.Lexpr, ctx)
+		deparseExprOperand(st, a_expr.Lexpr, getSubqueryOperatorPrecedence(a_expr.Name), operandLeft, ctx)
 		st.appendChar(' ')
 		deparseSubqueryOp(st, a_expr.Name)
 		st.appendString(" ALL(")
-		deparseExpr(st, a_expr.Rexpr, ctx)
+		deparseExpr(st, a_expr.Rexpr, contextAExpr)
 		st.appendChar(')')
 		return
 	case ast.A_Expr_Kind_AEXPR_DISTINCT: /* IS DISTINCT FROM - name must be "=" */
-		if need_lexpr_parens {
-			st.appendChar('(')
-		}
-		deparseExpr(st, a_expr.Lexpr, ctx)
-		if need_lexpr_parens {
-			st.appendChar(')')
-		}
+		deparseExprOperand(st, a_expr.Lexpr, prec, operandLeft, ctx)
 		st.appendString(" IS DISTINCT FROM ")
-		if need_rexpr_parens {
-			st.appendChar('(')
-		}
-		deparseExpr(st, a_expr.Rexpr, ctx)
-		if need_rexpr_parens {
-			st.appendChar(')')
-		}
+		deparseExprOperand(st, a_expr.Rexpr, prec, operandRight, ctx)
 		return
 	case ast.A_Expr_Kind_AEXPR_NOT_DISTINCT: /* IS NOT DISTINCT FROM - name must be "=" */
-		deparseExpr(st, a_expr.Lexpr, ctx)
+		deparseExprOperand(st, a_expr.Lexpr, prec, operandLeft, ctx)
 		st.appendString(" IS NOT DISTINCT FROM ")
-		deparseExpr(st, a_expr.Rexpr, ctx)
+		deparseExprOperand(st, a_expr.Rexpr, prec, operandRight, ctx)
 		return
 	case ast.A_Expr_Kind_AEXPR_NULLIF: /* NULLIF - name must be "=" */
 		st.appendString("NULLIF(")
@@ -1213,7 +1176,7 @@ func deparseAExpr(st *state, a_expr *ast.A_Expr, ctx nodeContext) {
 		st.appendChar(')')
 		return
 	case ast.A_Expr_Kind_AEXPR_IN: /* [NOT] IN - name must be "=" or "<>" */
-		deparseExpr(st, a_expr.Lexpr, ctx)
+		deparseExprOperand(st, a_expr.Lexpr, prec, operandLeft, ctx)
 		st.appendChar(' ')
 		name := a_expr.Name[0].GetString_().GetSval()
 		if name == "=" {
@@ -1230,7 +1193,7 @@ func deparseAExpr(st *state, a_expr *ast.A_Expr, ctx nodeContext) {
 		st.appendChar(')')
 		return
 	case ast.A_Expr_Kind_AEXPR_LIKE: /* [NOT] LIKE - name must be "~~" or "!~~" */
-		deparseExpr(st, a_expr.Lexpr, ctx)
+		deparseExprOperand(st, a_expr.Lexpr, prec, operandLeft, ctx)
 		st.appendChar(' ')
 
 		name := a_expr.Name[0].GetString_().GetSval()
@@ -1240,10 +1203,10 @@ func deparseAExpr(st *state, a_expr *ast.A_Expr, ctx nodeContext) {
 			st.appendString("NOT LIKE ")
 		}
 
-		deparseExpr(st, a_expr.Rexpr, ctx)
+		deparseExprOperand(st, a_expr.Rexpr, prec, operandRight, ctx)
 		return
 	case ast.A_Expr_Kind_AEXPR_ILIKE: /* [NOT] ILIKE - name must be "~~*" or "!~~*" */
-		deparseExpr(st, a_expr.Lexpr, ctx)
+		deparseExprOperand(st, a_expr.Lexpr, prec, operandLeft, ctx)
 		st.appendChar(' ')
 
 		name := a_expr.Name[0].GetString_().GetSval()
@@ -1253,10 +1216,10 @@ func deparseAExpr(st *state, a_expr *ast.A_Expr, ctx nodeContext) {
 			st.appendString("NOT ILIKE ")
 		}
 
-		deparseExpr(st, a_expr.Rexpr, ctx)
+		deparseExprOperand(st, a_expr.Rexpr, prec, operandRight, ctx)
 		return
 	case ast.A_Expr_Kind_AEXPR_SIMILAR: /* [NOT] SIMILAR - name must be "~" or "!~" */
-		deparseExpr(st, a_expr.Lexpr, ctx)
+		deparseExprOperand(st, a_expr.Lexpr, prec, operandLeft, ctx)
 		st.appendChar(' ')
 
 		name := a_expr.Name[0].GetString_().GetSval()
@@ -1268,10 +1231,10 @@ func deparseAExpr(st *state, a_expr *ast.A_Expr, ctx nodeContext) {
 
 		n := a_expr.Rexpr.GetFuncCall()
 
-		deparseExpr(st, n.Args[0], ctx)
+		deparseExprOperand(st, n.Args[0], prec, operandRight, ctx)
 		if len(n.Args) == 2 {
 			st.appendString(" ESCAPE ")
-			deparseExpr(st, n.Args[1], ctx)
+			deparseExprOperand(st, n.Args[1], prec, operandRight, ctx)
 		}
 
 		return
@@ -1279,18 +1242,20 @@ func deparseAExpr(st *state, a_expr *ast.A_Expr, ctx nodeContext) {
 		ast.A_Expr_Kind_AEXPR_NOT_BETWEEN,     /* name must be "NOT BETWEEN" */
 		ast.A_Expr_Kind_AEXPR_BETWEEN_SYM,     /* name must be "BETWEEN SYMMETRIC" */
 		ast.A_Expr_Kind_AEXPR_NOT_BETWEEN_SYM: /* name must be "NOT BETWEEN SYMMETRIC" */
-		deparseExpr(st, a_expr.Lexpr, ctx)
+		items := a_expr.Rexpr.GetList().GetItems()
+		if len(items) != 2 {
+			st.errorf("deparse: list index 1 out of range for length %d", len(items))
+		}
+
+		deparseExprOperand(st, a_expr.Lexpr, prec, operandLeft, ctx)
 		st.appendChar(' ')
 		st.appendString(strVal(a_expr.Name[0]))
 		st.appendChar(' ')
 
-		items := a_expr.Rexpr.GetList().Items
-		for i, item := range items {
-			deparseExpr(st, item, ctx)
-			if i < len(items)-1 {
-				st.appendString(" AND ")
-			}
-		}
+		// The lower bound is a "b_expr" in gram.y, the upper bound an "a_expr"
+		deparseExprOperand(st, items[0], prec, operandRight, contextBExpr)
+		st.appendString(" AND ")
+		deparseExprOperand(st, items[1], prec, operandRight, ctx)
 		return
 	}
 }

@@ -37,10 +37,11 @@ PostgreSQL before extraction.
 
 Initial pin: **libpg_query `17-6.2.2` (PostgreSQL 17.7)** — the exact tag
 pg_query_go v6.2.2 ships and the version sqlc builds against at the time.
-*(The pin advanced on 2026-08-17: the current pin is **libpg_query `18.0.0`
-(PostgreSQL 18.4)**, `ParseResult.Version == 180004`, via the § Regeneration
+*(The pin advanced on 2026-08-17 to libpg_query `18.0.0` (PostgreSQL 18.4),
+and again on 2026-12-01: the current pin is **libpg_query `18.1.0`
+(PostgreSQL 18.6)**, `ParseResult.Version == 180006`, via the § Regeneration
 workflow. No pg_query_go release ships libpg_query 18 yet, so the oracle
-builds pg_query_go's wrapper against the 18.0.0 sources locally — see
+builds pg_query_go's wrapper against the 18.1.0 sources locally — see
 `oracle/update-pg-query-go.sh`.)* The plan treats "advance the pin" as a
 first-class workflow (§ Regeneration) rather than targeting a moving version.
 
