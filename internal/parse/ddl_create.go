@@ -1085,10 +1085,8 @@ func (p *parser) parseExclusionConstraintElem() *ast.Node {
 	el := p.parseIndexElem()
 	p.expect(ast.Token_WITH)
 	var op []*ast.Node
-	if p.have(ast.Token_OPERATOR) {
-		p.expect(ast.Token('('))
-		op = p.parseAnyOperator()
-		p.expect(ast.Token(')'))
+	if p.atOperatorDecoration() {
+		op = p.parseQualOp()
 	} else {
 		op = p.parseAnyOperator()
 	}

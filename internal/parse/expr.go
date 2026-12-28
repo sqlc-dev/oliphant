@@ -11,6 +11,10 @@ import (
 // levels error when chained, and %prec annotations are reproduced at the
 // call sites they annotate.
 const (
+	// precTargetEl is the lowest level, where a target_el's a_expr starts. It
+	// admits every operator; only there can a BareColLabel follow the a_expr.
+	precTargetEl = -1
+
 	precOr      = 1  // %left OR
 	precAnd     = 2  // %left AND
 	precNot     = 3  // %right NOT
@@ -52,6 +56,11 @@ func (p *parser) parseAExpr(minPrec int) *ast.Node {
 		p.next()
 		lhs = nAExpr(makeA_Expr(ast.A_Expr_Kind_AEXPR_OP, []*ast.Node{nStr(start.Str)}, nil, p.parseAExpr(precOp+1), start.Start))
 	case ast.Token_OPERATOR:
+		if !p.atOperatorDecoration() {
+			// unreserved_keyword: OPERATOR — a column, type or variable name.
+			lhs, lhsIsRow = p.parseCExprEx()
+			break
+		}
 		// a_expr: qual_Op a_expr %prec Op (OPERATOR '(' any_operator ')')
 		name := p.parseQualOp()
 		lhs = nAExpr(makeA_Expr(ast.A_Expr_Kind_AEXPR_OP, name, nil, p.parseAExpr(precOp+1), start.Start))
@@ -201,6 +210,10 @@ func (p *parser) parseAExprInfix(lhs *ast.Node, lhsIsRow bool, start lexer.Token
 
 		case ast.Token_OPERATOR:
 			if precOp < minPrec {
+				return lhs
+			}
+			if minPrec == precTargetEl && !p.atOperatorDecoration() {
+				// target_el: a_expr BareColLabel — OPERATOR is the label.
 				return lhs
 			}
 			name := p.parseQualOp()
@@ -687,6 +700,11 @@ func (p *parser) parseBExpr(minPrec int) *ast.Node {
 		p.next()
 		lhs = nAExpr(makeA_Expr(ast.A_Expr_Kind_AEXPR_OP, []*ast.Node{nStr(start.Str)}, nil, p.parseBExpr(precOp+1), start.Start))
 	case ast.Token_OPERATOR:
+		if !p.atOperatorDecoration() {
+			// unreserved_keyword: OPERATOR — a column, type or variable name.
+			lhs, _ = p.parseCExprEx()
+			break
+		}
 		name := p.parseQualOp()
 		lhs = nAExpr(makeA_Expr(ast.A_Expr_Kind_AEXPR_OP, name, nil, p.parseBExpr(precOp+1), start.Start))
 	default:
@@ -795,6 +813,15 @@ func (p *parser) parseBExpr(minPrec int) *ast.Node {
 func (p *parser) bMathOpInfix(lhs *ast.Node, rhsPrec int) *ast.Node {
 	tok := p.next()
 	return nAExpr(makeSimpleA_Expr(ast.A_Expr_Kind_AEXPR_OP, mathOpName(tok), lhs, p.parseBExpr(rhsPrec), tok.Start))
+}
+
+// atOperatorDecoration reports whether the current OPERATOR token starts
+// qual_Op's OPERATOR '(' any_operator ')'. OPERATOR is also an
+// unreserved_keyword, and the grammar tells the two apart by the next token:
+// '(' binds tighter than OPERATOR, so bison always shifts it and OPERATOR '('
+// is never a function call.
+func (p *parser) atOperatorDecoration() bool {
+	return p.kind() == ast.Token_OPERATOR && p.kindN(1) == ast.Token('(')
 }
 
 // parseQualOp is gram.y's qual_Op: Op | OPERATOR '(' any_operator ')'. The

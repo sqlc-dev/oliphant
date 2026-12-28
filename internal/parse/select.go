@@ -234,7 +234,7 @@ func (p *parser) parseTargetEl() *ast.Node {
 		cr := &ast.ColumnRef{Fields: []*ast.Node{nAStar()}, Location: tok.Start}
 		return nResTarget(&ast.ResTarget{Val: nColumnRef(cr), Location: tok.Start})
 	}
-	val := p.parseAExpr(0)
+	val := p.parseAExpr(precTargetEl)
 	rt := &ast.ResTarget{Val: val, Location: tok.Start}
 	if p.have(ast.Token_AS) {
 		rt.Name = p.colLabel()
