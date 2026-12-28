@@ -1,8 +1,12 @@
-// Command difftest will run mutation differential fuzzing against the live
-// oracle (milestone 12). For now it provides the -summary mode used during
-// grammar bring-up: it walks the parse corpus's remaining todo cases, runs
-// them through the current parser, and classifies the failures so the
-// development loop can attack the biggest buckets first.
+// Command difftest compares the parser with the live oracle on statements that
+// are not in the corpus. -keywords replaces identifiers in the corpus's
+// statements with every keyword; general mutation fuzzing is still to come
+// (milestone 12).
+//
+// It also has the -summary mode used during grammar bring-up, which walks the
+// parse corpus's remaining todo cases, runs them through the current parser,
+// and classifies the failures so the development loop can attack the biggest
+// buckets first.
 package main
 
 import (
@@ -22,14 +26,16 @@ import (
 
 func main() {
 	var (
-		summary = flag.Bool("summary", false, "classify remaining parse todo failures")
-		show    = flag.String("show", "", "print the first N failing cases whose bucket matches this substring")
-		limit   = flag.Int("n", 5, "how many cases to print with -show")
-		root    = flag.String("root", "parser/testdata/parse", "corpus root")
+		summary  = flag.Bool("summary", false, "classify remaining parse todo failures")
+		keywords = flag.Bool("keywords", false, "replace corpus identifiers with every keyword and compare with the oracle")
+		oracle   = flag.String("oracle", "", "prebuilt oracle binary for -keywords (default: build ./oracle)")
+		show     = flag.String("show", "", "print the first N failing cases whose bucket matches this substring")
+		limit    = flag.Int("n", 5, "how many cases to print with -show or -keywords")
+		root     = flag.String("root", "parser/testdata/parse", "corpus root")
 	)
 	flag.Parse()
-	if !*summary && *show == "" {
-		fmt.Fprintln(os.Stderr, "usage: difftest -summary | -show <bucket> [-n N]")
+	if !*summary && *show == "" && !*keywords {
+		fmt.Fprintln(os.Stderr, "usage: difftest -summary | -show <bucket> [-n N] | -keywords [-oracle <binary>] [-n N]")
 		os.Exit(2)
 	}
 
@@ -44,6 +50,18 @@ func main() {
 		}
 		return nil
 	})
+	if *keywords {
+		mismatches, err := keywordSweep(files, *oracle, *limit)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "difftest:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("%d mismatches\n", mismatches)
+		if mismatches > 0 {
+			os.Exit(1)
+		}
+		return
+	}
 	for _, path := range files {
 		cases, err := testfile.Read(path)
 		if err != nil {

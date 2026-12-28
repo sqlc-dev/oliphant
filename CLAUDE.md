@@ -42,6 +42,11 @@ the main module; the only module allowed to link pg_query_go (cgo) is
   (generator inputs).
 - `parser/testdata/<suite>/*.test` — corpus: cases split by `==`, input and
   expectation split by `--`. `metadata.json` sidecar per file tracks `todo`.
+- `cmd/difftest -keywords` — replaces identifiers in the parse corpus's
+  statements with every keyword and compares with the oracle (about 3.6
+  million statements in a minute). Its statements are never checked in; add a
+  small test for each bug it finds. Needs `oracle/pg_query_go`, see
+  `oracle/update-pg-query-go.sh`.
 - `oracle/` — separate go module, cgo, never imported by the main module.
 
 ## Regenerating

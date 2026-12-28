@@ -342,6 +342,7 @@ Inventory (all at the pinned tag, sizes measured):
 | libpg_query inline test tables | 72 parse, 62 normalize, ~96 fingerprint, 419 deparse, plus scan/split/normalize_utility/summary cases — transcribed by the corpus tool, never by hand |
 | pg_query_go tests | `testdata/fingerprint.json` (78 cases), `parse_test.go`/`normalize_test.go`/`split_test.go` tables — the drop-in-compatibility smoke set |
 | sqlc `internal/endtoend/testdata/` | **1,049 PostgreSQL `.sql` files / ~929 named queries** — exactly the inputs oliphant must keep accepting for sqlc; imported as a corpus tier and later exercised for real by sqlc's own `TestReplay` during integration |
+| Keyword sweep | `cmd/difftest -keywords`: replaces identifiers in the parse corpus's statements with each of the 494 keywords and compares with the **live oracle**. One statement per distinct context (first token, two tokens before, one after), about 3.6 million in all. The upstream suites rarely use a keyword as a name, so this is where an unreserved keyword that the parser takes for syntax shows up. Nothing it generates is checked in |
 | PostgreSQL tarball `contrib/*/sql/`, `src/pl/*/sql/` | thousands more statements, extracted by the same tool from the pinned tarball (stretch tier — added when regress conformance nears 100%) |
 | Differential fuzzing | `cmd/difftest`: mutation fuzzing with the **live oracle in-process** — every corpus statement is a seed; the invariant is full tree/error equality, not "doesn't panic". This turns ~120k corpus lines into effectively unlimited cases and is the answer to "is the corpus large enough?" |
 
@@ -590,9 +591,9 @@ Measured at the pin, where the plan's estimates differ:
   5-7 or embeds one (DML inside CTEs); the only pure-SELECT stragglers are
   negative cases whose error texts come from those same unimplemented
   productions.
-- `cmd/difftest` currently ships the interim `-summary`/`-show` failure
-  classifier used to drive the milestone; the mutation fuzzer replaces it
-  in milestone 12.
+- `cmd/difftest` ships the interim `-summary`/`-show` failure classifier
+  used to drive the milestone; milestone 12 adds the comparisons with the
+  live oracle, starting with `-keywords`.
 
 ### As-built notes (milestone 5)
 
