@@ -159,10 +159,7 @@ func (p *parser) parseJsonTable() *ast.Node {
 	path := p.parseAExpr(0)
 	pconst := asAConst(path)
 	var pathstring string
-	if pconst == nil || pconst.GetSval() == nil {
-		p.ereport("base_yyparse",
-			"only string constants are supported in JSON_TABLE path specification", ptok.Start)
-	} else {
+	if pconst != nil && pconst.GetSval() != nil {
 		pathstring = pconst.GetSval().Sval
 	}
 	// json_table_path_name_opt — @6 is the production's start, i.e. the AS
@@ -191,6 +188,10 @@ func (p *parser) parseJsonTable() *ast.Node {
 		n.OnError = b
 	}
 	p.expect(ast.Token(')'))
+	if pconst == nil || pconst.GetSval() == nil {
+		p.ereport("base_yyparse",
+			"only string constants are supported in JSON_TABLE path specification", ptok.Start)
+	}
 	return &ast.Node{Node: &ast.Node_JsonTable{JsonTable: n}}
 }
 
@@ -207,7 +208,7 @@ func (p *parser) parseJsonTableColumnDefinitionList() []*ast.Node {
 func (p *parser) parseJsonTableColumnDefinition() *ast.Node {
 	tok := p.peek()
 
-	if tok.Kind == ast.Token_NESTED {
+	if tok.Kind == ast.Token_NESTED && (p.kindN(1) == ast.Token_PATH || p.kindN(1) == ast.Token_SCONST) {
 		// NESTED path_opt Sconst [AS name] COLUMNS '(' ... ')'
 		p.next()
 		p.have(ast.Token_PATH)

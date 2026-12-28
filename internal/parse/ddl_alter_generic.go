@@ -43,6 +43,7 @@ const (
 	tailSchema
 	tailOwner
 	tailDepends
+	tailSetVar // SET can also set a variable, one named schema included
 )
 
 // parseAlterGenericTail parses RENAME TO / SET SCHEMA / OWNER TO /
@@ -63,7 +64,8 @@ func (p *parser) parseAlterGenericTail(t ast.ObjectType, object *ast.Node, rel *
 		n.Newname = p.name()
 		return nRenameStmt(n)
 	case ast.Token_SET:
-		if tails&tailSchema == 0 || p.kindN(1) != ast.Token_SCHEMA {
+		if tails&tailSchema == 0 || p.kindN(1) != ast.Token_SCHEMA ||
+			tails&tailSetVar != 0 && p.varNameContinues(2) {
 			return nil
 		}
 		p.next()
@@ -209,8 +211,11 @@ func (p *parser) parseAlterDispatch() *ast.Node {
 			n.Newname = p.name()
 			return nRenameStmt(n)
 		case ast.Token_OWNER:
+			if p.kindN(1) != ast.Token_TO {
+				break // createdb_opt_name: OWNER
+			}
 			p.next()
-			p.expect(ast.Token_TO)
+			p.next()
 			return nAlterOwnerStmt(&ast.AlterOwnerStmt{
 				ObjectType: ast.ObjectType_OBJECT_DATABASE,
 				Object:     nStr(dbname),
@@ -224,7 +229,7 @@ func (p *parser) parseAlterDispatch() *ast.Node {
 				AlterDatabaseRefreshCollStmt: &ast.AlterDatabaseRefreshCollStmt{Dbname: dbname},
 			}}
 		case ast.Token_SET:
-			if p.kindN(1) == ast.Token_TABLESPACE {
+			if p.kindN(1) == ast.Token_TABLESPACE && !p.varNameContinues(2) {
 				p.next()
 				p.next()
 				ntok := p.peek()
@@ -240,13 +245,12 @@ func (p *parser) parseAlterDispatch() *ast.Node {
 				Dbname:  dbname,
 				Setstmt: p.parseSetResetClause(),
 			}}}
-		default:
-			// gram.y: AlterDatabaseStmt: [WITH] createdb_opt_list
-			n := &ast.AlterDatabaseStmt{Dbname: dbname}
-			p.parseOptWith()
-			n.Options = p.parseCreatedbOptItems()
-			return &ast.Node{Node: &ast.Node_AlterDatabaseStmt{AlterDatabaseStmt: n}}
 		}
+		// gram.y: AlterDatabaseStmt: [WITH] createdb_opt_list
+		n := &ast.AlterDatabaseStmt{Dbname: dbname}
+		p.parseOptWith()
+		n.Options = p.parseCreatedbOptItems()
+		return &ast.Node{Node: &ast.Node_AlterDatabaseStmt{AlterDatabaseStmt: n}}
 
 	case ast.Token_DOMAIN_P:
 		p.next()
@@ -292,7 +296,7 @@ func (p *parser) parseAlterDispatch() *ast.Node {
 	case ast.Token_POLICY:
 		p.next()
 		missingOk := false
-		if p.have(ast.Token_IF_P) {
+		if p.haveIf(ast.Token_EXISTS) {
 			p.expect(ast.Token_EXISTS)
 			missingOk = true
 		}
@@ -327,7 +331,7 @@ func (p *parser) parseAlterDispatch() *ast.Node {
 		}
 		obj := p.parseFunctionWithArgtypes()
 		if n := p.parseAlterGenericTail(objtype, obj, nil, false,
-			tailRename|tailSchema|tailOwner|tailDepends); n != nil {
+			tailRename|tailSchema|tailOwner|tailDepends|tailSetVar); n != nil {
 			return n
 		}
 		return p.parseAlterFunctionStmt(objtype, obj.GetObjectWithArgs())
@@ -374,8 +378,7 @@ func (p *parser) parseAlterDispatch() *ast.Node {
 
 	case ast.Token_OPERATOR:
 		p.next()
-		switch p.kind() {
-		case ast.Token_CLASS, ast.Token_FAMILY:
+		if p.atOperatorClassOrFamily() {
 			isFamily := p.next().Kind == ast.Token_FAMILY
 			objtype := ast.ObjectType_OBJECT_OPCLASS
 			if isFamily {
@@ -414,7 +417,7 @@ func (p *parser) parseAlterDispatch() *ast.Node {
 		p.syntaxErrorAt()
 
 	case ast.Token_ROLE, ast.Token_USER:
-		if p.kindN(1) == ast.Token_MAPPING {
+		if p.atUserMapping() {
 			p.next()
 			p.next()
 			return p.parseAlterUserMappingStmt()
@@ -536,7 +539,7 @@ func (p *parser) parseAlterDispatch() *ast.Node {
 	case ast.Token_STATISTICS:
 		p.next()
 		missingOk := false
-		if p.have(ast.Token_IF_P) {
+		if p.haveIf(ast.Token_EXISTS) {
 			p.expect(ast.Token_EXISTS)
 			missingOk = true
 		}
@@ -693,7 +696,7 @@ func (p *parser) parseAlterDispatch() *ast.Node {
 	case ast.Token_SEQUENCE:
 		p.next()
 		missingOk := false
-		if p.have(ast.Token_IF_P) {
+		if p.haveIf(ast.Token_EXISTS) {
 			p.expect(ast.Token_EXISTS)
 			missingOk = true
 		}
@@ -747,7 +750,7 @@ func (p *parser) parseAlterDomainStmt(names []*ast.Node) *ast.Node {
 			n.Subtype = "N"
 		case p.have(ast.Token_CONSTRAINT):
 			n.Subtype = "X"
-			if p.have(ast.Token_IF_P) {
+			if p.haveIf(ast.Token_EXISTS) {
 				p.expect(ast.Token_EXISTS)
 				n.MissingOk = true
 			}
@@ -909,9 +912,13 @@ func (p *parser) parseOperatorDefArg() *ast.Node {
 		return nList(p.parseQualAllOp())
 	case ast.Token_Op, ast.Token('*'), ast.Token('/'), ast.Token('%'),
 		ast.Token('^'), ast.Token('<'), ast.Token('>'), ast.Token('='),
-		ast.Token_LESS_EQUALS, ast.Token_GREATER_EQUALS, ast.Token_NOT_EQUALS,
-		ast.Token_OPERATOR:
+		ast.Token_LESS_EQUALS, ast.Token_GREATER_EQUALS, ast.Token_NOT_EQUALS:
 		return nList(p.parseQualAllOp())
+	case ast.Token_OPERATOR:
+		// Without the '(' it is an unreserved_keyword naming a func_type.
+		if p.atOperatorDecoration() {
+			return nList(p.parseQualAllOp())
+		}
 	}
 	if tok.KeywordKind == ast.KeywordKind_RESERVED_KEYWORD {
 		p.next()

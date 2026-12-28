@@ -65,7 +65,9 @@ func (p *parser) parseFuncExprKeyword(tok lexer.Token) *ast.Node {
 	case ast.Token_CURRENT_SCHEMA:
 		// CURRENT_SCHEMA is a type_func_name keyword (unlike the other SQL
 		// value functions): current_schema() is a plain function call.
-		if paren {
+		// It can also be the type name of a constant.
+		switch p.kindN(1) {
+		case ast.Token('('), ast.Token_SCONST, ast.Token_PARAM:
 			return nil
 		}
 		return svf(ast.SQLValueFunctionOp_SVFOP_CURRENT_SCHEMA, noParen)
@@ -485,15 +487,25 @@ func (p *parser) parseFuncExprKeyword(tok lexer.Token) *ast.Node {
 		ctor.Over = over
 		return agg
 
-	// ConstTypename-headed constants.
+	}
+	if startsConstTypename(tok.Kind) {
+		return p.parseConstTypenameExpr()
+	}
+	return nil
+}
+
+// startsConstTypename reports whether kind heads a ConstTypename, the type of
+// an AexprConst.
+func startsConstTypename(kind ast.Token) bool {
+	switch kind {
 	case ast.Token_INT_P, ast.Token_INTEGER, ast.Token_SMALLINT, ast.Token_BIGINT,
 		ast.Token_REAL, ast.Token_FLOAT_P, ast.Token_DOUBLE_P, ast.Token_DECIMAL_P,
 		ast.Token_DEC, ast.Token_NUMERIC, ast.Token_BOOLEAN_P, ast.Token_BIT,
 		ast.Token_CHARACTER, ast.Token_CHAR_P, ast.Token_VARCHAR, ast.Token_NCHAR,
 		ast.Token_NATIONAL, ast.Token_TIMESTAMP, ast.Token_TIME, ast.Token_INTERVAL:
-		return p.parseConstTypenameExpr()
+		return true
 	}
-	return nil
+	return false
 }
 
 // parseDocumentOrContent is gram.y's document_or_content.
@@ -516,7 +528,7 @@ func (p *parser) parseXmlElementRest(tok lexer.Token) *ast.Node {
 	name := p.colLabel()
 	var namedArgs, args []*ast.Node
 	if p.have(ast.Token(',')) {
-		if p.kind() == ast.Token_XMLATTRIBUTES {
+		if p.kind() == ast.Token_XMLATTRIBUTES && p.kindN(1) == ast.Token('(') {
 			// xml_attributes: XMLATTRIBUTES '(' xml_attribute_list ')'
 			p.next()
 			p.expect(ast.Token('('))
@@ -556,7 +568,9 @@ func (p *parser) parseXmlAttributeEl() *ast.Node {
 // parseXmlExistsArgument is gram.y's xmlexists_argument.
 func (p *parser) parseXmlExistsArgument() *ast.Node {
 	p.expect(ast.Token_PASSING)
-	p.parseXmlPassingMech()
+	if p.kindN(1) == ast.Token_REF_P || p.kindN(1) == ast.Token_VALUE_P {
+		p.parseXmlPassingMech() // otherwise BY is a column
+	}
 	c, _ := p.parseCExprEx()
 	p.parseXmlPassingMech()
 	return c
@@ -821,11 +835,10 @@ func (p *parser) parseFuncExprDecorations(fc *ast.FuncCall) *ast.Node {
 
 // parseFilterClause is gram.y's filter_clause.
 func (p *parser) parseFilterClause() *ast.Node {
-	if p.kind() != ast.Token_FILTER || p.kindN(1) != ast.Token('(') {
+	if !p.have(ast.Token_FILTER) {
 		return nil
 	}
-	p.next()
-	p.next()
+	p.expect(ast.Token('('))
 	p.expect(ast.Token_WHERE)
 	f := p.parseAExpr(0)
 	p.expect(ast.Token(')'))
@@ -980,7 +993,7 @@ func (p *parser) parseOptFrameClause() *ast.WindowDef {
 
 // parseFrameExtent is gram.y's frame_extent.
 func (p *parser) parseFrameExtent() *ast.WindowDef {
-	if p.kind() == ast.Token_BETWEEN {
+	if p.kind() == ast.Token_BETWEEN && !p.atBetweenColumn() {
 		p.next()
 		btok := p.peek()
 		n1 := p.parseFrameBound()
@@ -1019,6 +1032,26 @@ func (p *parser) parseFrameExtent() *ast.WindowDef {
 	}
 	n.FrameOptions |= frameOptionEndCurrentRow
 	return n
+}
+
+// atBetweenColumn reports whether BETWEEN, a col_name_keyword, is a column at
+// the start of a frame_bound rather than frame_extent's own BETWEEN. Bison
+// decides by the next token: one that only continues an expression makes it a
+// column, and one that could also start the frame_bound is settled by its
+// precedence relative to BETWEEN, where an equal one is an error.
+func (p *parser) atBetweenColumn() bool {
+	switch p.kindN(1) {
+	case ast.Token('.'), ast.Token('['), ast.Token_TYPECAST, ast.Token_COLLATE,
+		ast.Token('^'), ast.Token('*'), ast.Token('/'), ast.Token('%'),
+		ast.Token('<'), ast.Token('>'), ast.Token('='),
+		ast.Token_LESS_EQUALS, ast.Token_GREATER_EQUALS, ast.Token_NOT_EQUALS,
+		ast.Token_IN_P, ast.Token_NOT_LA, ast.Token_AND, ast.Token_OR,
+		ast.Token_IS, ast.Token_ISNULL, ast.Token_NOTNULL:
+		return true
+	case ast.Token_BETWEEN, ast.Token_LIKE, ast.Token_ILIKE, ast.Token_SIMILAR:
+		p.syntaxError(p.peekN(1))
+	}
+	return false
 }
 
 // parseFrameBound is gram.y's frame_bound.
@@ -1140,19 +1173,13 @@ func (p *parser) parseJsonFormatClause() *ast.JsonFormat {
 func (p *parser) parseJsonKeyUniquenessOpt() bool {
 	switch p.kind() {
 	case ast.Token_WITH:
-		if p.kindN(1) != ast.Token_UNIQUE {
-			return false
-		}
 		p.next()
-		p.next()
+		p.expect(ast.Token_UNIQUE)
 		p.have(ast.Token_KEYS)
 		return true
 	case ast.Token_WITHOUT:
-		if p.kindN(1) != ast.Token_UNIQUE {
-			return false
-		}
 		p.next()
-		p.next()
+		p.expect(ast.Token_UNIQUE)
 		p.have(ast.Token_KEYS)
 		return false
 	}
@@ -1184,13 +1211,20 @@ func (p *parser) parseJsonObjectRest(tok lexer.Token) *ast.Node {
 		}}}
 	}
 
-	// Distinguish json_name_and_value_list from legacy func_arg_list: try
-	// the standard form first, mirroring the LALR states that keep both
-	// alive until a ':' / VALUE_P or a ',' / ')' decides.
+	// The LALR states keep json_name_and_value_list and the legacy
+	// func_arg_list both alive until the token after the first expression
+	// decides: ':' or VALUE_P means the former.
 	mark := p.mark()
-	var node *ast.Node
-	err := p.try(func() {
-		exprs := []*ast.Node{p.parseJsonNameAndValue()}
+	var key *ast.Node
+	standard := false
+	p.try(func() {
+		var isCExpr bool
+		key, isCExpr = p.parseCOrAExpr()
+		standard = p.kind() == ast.Token(':') || isCExpr && p.kind() == ast.Token_VALUE_P
+	})
+	if standard {
+		p.next()
+		exprs := []*ast.Node{makeJsonKeyValue(key, p.parseJsonValueExpr())}
 		for p.have(ast.Token(',')) {
 			exprs = append(exprs, p.parseJsonNameAndValue())
 		}
@@ -1198,20 +1232,17 @@ func (p *parser) parseJsonObjectRest(tok lexer.Token) *ast.Node {
 		unique := p.parseJsonKeyUniquenessOpt()
 		output := p.parseJsonReturningOpt()
 		p.expect(ast.Token(')'))
-		node = &ast.Node{Node: &ast.Node_JsonObjectConstructor{JsonObjectConstructor: &ast.JsonObjectConstructor{
+		return &ast.Node{Node: &ast.Node_JsonObjectConstructor{JsonObjectConstructor: &ast.JsonObjectConstructor{
 			Exprs:        exprs,
 			AbsentOnNull: absentOnNull,
 			Unique:       unique,
 			Output:       output,
 			Location:     tok.Start,
 		}}}
-	})
-	if err == nil {
-		return node
 	}
-	p.reset(mark)
 
 	// Legacy json_object(func_arg_list)
+	p.reset(mark)
 	args := p.parseFuncArgList()
 	p.expect(ast.Token(')'))
 	return nFuncCall(makeFuncCall(SystemFuncName("json_object"), args,
@@ -1220,8 +1251,13 @@ func (p *parser) parseJsonObjectRest(tok lexer.Token) *ast.Node {
 
 // parseJsonNameAndValue is gram.y's json_name_and_value.
 func (p *parser) parseJsonNameAndValue() *ast.Node {
-	key := p.parseAExpr(0)
+	// c_expr VALUE_P json_value_expr | a_expr VALUE_P ... : only a c_expr can
+	// come before VALUE.
+	key, isCExpr := p.parseCOrAExpr()
 	if !p.have(ast.Token(':')) {
+		if !isCExpr {
+			p.syntaxErrorAt()
+		}
 		p.expect(ast.Token_VALUE_P)
 	}
 	val := p.parseJsonValueExpr()
@@ -1233,19 +1269,15 @@ func (p *parser) parseJsonNameAndValue() *ast.Node {
 func (p *parser) parseJsonObjectNullClauseOpt(def bool) bool {
 	switch p.kind() {
 	case ast.Token_NULL_P:
-		if p.kindN(1) == ast.Token_ON && p.kindN(2) == ast.Token_NULL_P {
-			p.next()
-			p.next()
-			p.next()
-			return false
-		}
+		p.next()
+		p.expect(ast.Token_ON)
+		p.expect(ast.Token_NULL_P)
+		return false
 	case ast.Token_ABSENT:
-		if p.kindN(1) == ast.Token_ON && p.kindN(2) == ast.Token_NULL_P {
-			p.next()
-			p.next()
-			p.next()
-			return true
-		}
+		p.next()
+		p.expect(ast.Token_ON)
+		p.expect(ast.Token_NULL_P)
+		return true
 	}
 	return def
 }
@@ -1296,12 +1328,7 @@ func (p *parser) parseJsonArrayRest(tok lexer.Token) *ast.Node {
 // looksLikeSelectAheadHereJson: JSON_ARRAY(select ...) takes a bare
 // select_no_parens (no wrapping parens), so just check the current token.
 func (p *parser) looksLikeSelectAheadHereJson() bool {
-	switch p.kind() {
-	case ast.Token_SELECT, ast.Token_VALUES, ast.Token_TABLE,
-		ast.Token_WITH, ast.Token_WITH_LA:
-		return true
-	}
-	return false
+	return p.startsSelectAt(0)
 }
 
 // parseJsonAggregateFunc is gram.y's json_aggregate_func; current token is

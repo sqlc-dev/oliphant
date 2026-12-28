@@ -197,6 +197,7 @@ func (p *parser) parseIndexElem() *ast.Node {
 		el.Expr = expr
 		return nIndexElem(el)
 	}
+	p.rejectTypeFuncName()
 	name := p.colId()
 	el := p.parseIndexElemOptions()
 	el.Name = name
@@ -291,9 +292,13 @@ func (p *parser) parseDefArg() *ast.Node {
 		return nList(p.parseQualAllOp())
 	case ast.Token_Op, ast.Token('*'), ast.Token('/'), ast.Token('%'),
 		ast.Token('^'), ast.Token('<'), ast.Token('>'), ast.Token('='),
-		ast.Token_LESS_EQUALS, ast.Token_GREATER_EQUALS, ast.Token_NOT_EQUALS,
-		ast.Token_OPERATOR:
+		ast.Token_LESS_EQUALS, ast.Token_GREATER_EQUALS, ast.Token_NOT_EQUALS:
 		return nList(p.parseQualAllOp())
+	case ast.Token_OPERATOR:
+		// Without the '(' it is an unreserved_keyword naming a func_type.
+		if p.atOperatorDecoration() {
+			return nList(p.parseQualAllOp())
+		}
 	}
 	if tok.KeywordKind == ast.KeywordKind_RESERVED_KEYWORD {
 		p.next()

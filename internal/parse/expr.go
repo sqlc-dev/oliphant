@@ -11,6 +11,10 @@ import (
 // levels error when chained, and %prec annotations are reproduced at the
 // call sites they annotate.
 const (
+	// precTargetEl is the lowest level, where a target_el's a_expr starts. It
+	// admits every operator; only there can a BareColLabel follow the a_expr.
+	precTargetEl = -1
+
 	precOr      = 1  // %left OR
 	precAnd     = 2  // %left AND
 	precNot     = 3  // %right NOT
@@ -52,6 +56,11 @@ func (p *parser) parseAExpr(minPrec int) *ast.Node {
 		p.next()
 		lhs = nAExpr(makeA_Expr(ast.A_Expr_Kind_AEXPR_OP, []*ast.Node{nStr(start.Str)}, nil, p.parseAExpr(precOp+1), start.Start))
 	case ast.Token_OPERATOR:
+		if !p.atOperatorDecoration() {
+			// unreserved_keyword: OPERATOR — a column, type or variable name.
+			lhs, lhsIsRow = p.parseCExprEx()
+			break
+		}
 		// a_expr: qual_Op a_expr %prec Op (OPERATOR '(' any_operator ')')
 		name := p.parseQualOp()
 		lhs = nAExpr(makeA_Expr(ast.A_Expr_Kind_AEXPR_OP, name, nil, p.parseAExpr(precOp+1), start.Start))
@@ -61,12 +70,34 @@ func (p *parser) parseAExpr(minPrec int) *ast.Node {
 		lhs = nSetToDefault(&ast.SetToDefault{Location: start.Start})
 	case ast.Token_UNIQUE:
 		// a_expr: UNIQUE opt_unique_null_treatment select_with_parens
+		p.next()
+		p.parseOptUniqueNullTreatment()
+		p.mustSelectWithParens()
 		p.ereport("base_yyparse", "UNIQUE predicate is not yet implemented", start.Start)
 	default:
 		lhs, lhsIsRow = p.parseCExprEx()
 	}
 
 	return p.parseAExprInfix(lhs, lhsIsRow, start, minPrec)
+}
+
+// parseCOrAExpr parses an a_expr where the grammar also has a c_expr
+// alternative, and reports whether the result is one.
+func (p *parser) parseCOrAExpr() (n *ast.Node, isCExpr bool) {
+	switch p.kind() {
+	case ast.Token_NOT, ast.Token_NOT_LA, ast.Token('+'), ast.Token('-'), ast.Token_Op,
+		ast.Token_DEFAULT, ast.Token_UNIQUE:
+		return p.parseAExpr(0), false
+	case ast.Token_OPERATOR:
+		if p.atOperatorDecoration() {
+			return p.parseAExpr(0), false
+		}
+	}
+	start := p.peek()
+	lhs, lhsIsRow := p.parseCExprEx()
+	end := p.pos
+	n = p.parseAExprInfix(lhs, lhsIsRow, start, 0)
+	return n, p.pos == end
 }
 
 // parseAExprInfix runs the infix/postfix part of the a_expr climb over an
@@ -84,6 +115,9 @@ func (p *parser) parseAExprInfix(lhs *ast.Node, lhsIsRow bool, start lexer.Token
 	}
 
 	for {
+		if minPrec == precTargetEl && p.atInfixLabel(lastLevel) {
+			return lhs
+		}
 		tok := p.peek()
 		switch tok.Kind {
 		case ast.Token_TYPECAST:
@@ -317,6 +351,7 @@ func (p *parser) parseAExprInfix(lhs *ast.Node, lhsIsRow bool, start lexer.Token
 			nonassoc(precLike)
 			p.next()
 			lhs = p.parseInRest(lhs, tok, false)
+			lastLevel = 0 // no trailing operand, so nothing to be nonassoc with
 			lhsIsRow = false
 			continue
 
@@ -325,7 +360,10 @@ func (p *parser) parseAExprInfix(lhs *ast.Node, lhsIsRow bool, start lexer.Token
 				return lhs
 			}
 			nonassoc(precIs)
-			lhs = p.parseIsRest(lhs, start)
+			var trailing bool
+			if lhs, trailing = p.parseIsRest(lhs, start); !trailing {
+				lastLevel = 0
+			}
 			lhsIsRow = false
 			continue
 
@@ -525,15 +563,15 @@ func (p *parser) parseInRest(lhs *ast.Node, opTok lexer.Token, not bool) *ast.No
 
 // parseIsRest handles the postfix IS/ISNULL/NOTNULL family. exprStart is the
 // token that began the a_expr (for the SQL/JSON predicate's location).
-func (p *parser) parseIsRest(lhs *ast.Node, exprStart lexer.Token) *ast.Node {
+func (p *parser) parseIsRest(lhs *ast.Node, exprStart lexer.Token) (_ *ast.Node, trailing bool) {
 	tok := p.next()
 	switch tok.Kind {
 	case ast.Token_ISNULL:
 		// a_expr ISNULL
-		return nNullTest(&ast.NullTest{Arg: lhs, Nulltesttype: ast.NullTestType_IS_NULL, Location: tok.Start})
+		return nNullTest(&ast.NullTest{Arg: lhs, Nulltesttype: ast.NullTestType_IS_NULL, Location: tok.Start}), false
 	case ast.Token_NOTNULL:
 		// a_expr NOTNULL
-		return nNullTest(&ast.NullTest{Arg: lhs, Nulltesttype: ast.NullTestType_IS_NOT_NULL, Location: tok.Start})
+		return nNullTest(&ast.NullTest{Arg: lhs, Nulltesttype: ast.NullTestType_IS_NOT_NULL, Location: tok.Start}), false
 	}
 
 	// tok is IS
@@ -553,22 +591,22 @@ func (p *parser) parseIsRest(lhs *ast.Node, exprStart lexer.Token) *ast.Node {
 		if not {
 			t = ast.NullTestType_IS_NOT_NULL
 		}
-		return nNullTest(&ast.NullTest{Arg: lhs, Nulltesttype: t, Location: tok.Start})
+		return nNullTest(&ast.NullTest{Arg: lhs, Nulltesttype: t, Location: tok.Start}), false
 	case ast.Token_TRUE_P:
 		if not {
-			return boolTest(ast.BoolTestType_IS_NOT_TRUE)
+			return boolTest(ast.BoolTestType_IS_NOT_TRUE), false
 		}
-		return boolTest(ast.BoolTestType_IS_TRUE)
+		return boolTest(ast.BoolTestType_IS_TRUE), false
 	case ast.Token_FALSE_P:
 		if not {
-			return boolTest(ast.BoolTestType_IS_NOT_FALSE)
+			return boolTest(ast.BoolTestType_IS_NOT_FALSE), false
 		}
-		return boolTest(ast.BoolTestType_IS_FALSE)
+		return boolTest(ast.BoolTestType_IS_FALSE), false
 	case ast.Token_UNKNOWN:
 		if not {
-			return boolTest(ast.BoolTestType_IS_NOT_UNKNOWN)
+			return boolTest(ast.BoolTestType_IS_NOT_UNKNOWN), false
 		}
-		return boolTest(ast.BoolTestType_IS_UNKNOWN)
+		return boolTest(ast.BoolTestType_IS_UNKNOWN), false
 	case ast.Token_DISTINCT:
 		// a_expr IS [NOT] DISTINCT FROM a_expr %prec IS
 		p.next()
@@ -578,23 +616,23 @@ func (p *parser) parseIsRest(lhs *ast.Node, exprStart lexer.Token) *ast.Node {
 		if not {
 			kind = ast.A_Expr_Kind_AEXPR_NOT_DISTINCT
 		}
-		return nAExpr(makeSimpleA_Expr(kind, "=", lhs, rhs, tok.Start))
+		return nAExpr(makeSimpleA_Expr(kind, "=", lhs, rhs, tok.Start)), true
 	case ast.Token_DOCUMENT_P:
 		// a_expr IS [NOT] DOCUMENT_P %prec IS
 		p.next()
 		x := makeXmlExpr(ast.XmlExprOp_IS_DOCUMENT, "", nil, []*ast.Node{lhs}, tok.Start)
 		if not {
-			return makeNotExpr(x, tok.Start)
+			return makeNotExpr(x, tok.Start), false
 		}
-		return x
+		return x, false
 	case ast.Token_NORMALIZED:
 		p.next()
 		fc := nFuncCall(makeFuncCall(SystemFuncName("is_normalized"),
 			[]*ast.Node{lhs}, ast.CoercionForm_COERCE_SQL_SYNTAX, tok.Start))
 		if not {
-			return makeNotExpr(fc, tok.Start)
+			return makeNotExpr(fc, tok.Start), false
 		}
-		return fc
+		return fc, false
 	case ast.Token_NFC, ast.Token_NFD, ast.Token_NFKC, ast.Token_NFKD:
 		nf := p.next()
 		p.expect(ast.Token_NORMALIZED)
@@ -602,9 +640,9 @@ func (p *parser) parseIsRest(lhs *ast.Node, exprStart lexer.Token) *ast.Node {
 			[]*ast.Node{lhs, makeStringConst(unicodeNormalForm(nf), nf.Start)},
 			ast.CoercionForm_COERCE_SQL_SYNTAX, tok.Start))
 		if not {
-			return makeNotExpr(fc, tok.Start)
+			return makeNotExpr(fc, tok.Start), false
 		}
-		return fc
+		return fc, false
 	case ast.Token_JSON:
 		// a_expr IS [NOT] json_predicate_type_constraint
 		// json_key_uniqueness_constraint_opt %prec IS
@@ -627,12 +665,12 @@ func (p *parser) parseIsRest(lhs *ast.Node, exprStart lexer.Token) *ast.Node {
 		format := makeJsonFormat(ast.JsonFormatType_JS_FORMAT_DEFAULT, ast.JsonEncoding_JS_ENC_DEFAULT, -1)
 		pred := makeJsonIsPredicate(lhs, format, itemType, unique, exprStart.Start)
 		if not {
-			return makeNotExpr(pred, exprStart.Start)
+			return makeNotExpr(pred, exprStart.Start), false
 		}
-		return pred
+		return pred, false
 	}
 	p.syntaxErrorAt()
-	return nil
+	return nil, false
 }
 
 // unicodeNormalForm is gram.y's unicode_normal_form values.
@@ -653,13 +691,16 @@ func unicodeNormalForm(tok lexer.Token) string {
 // parsed into a RowExpr; both sides contribute their raw argument lists.
 func (p *parser) parseOverlapsRest(lhs *ast.Node, lhsStart, opTok lexer.Token) *ast.Node {
 	larg := lhs.GetRowExpr().Args
-	if len(larg) != 2 {
-		p.ereport("base_yyparse", "wrong number of parameters on left side of OVERLAPS expression", lhsStart.Start)
-	}
 	rstart := p.peek()
+	if rstart.Kind != ast.Token_ROW && rstart.Kind != ast.Token('(') {
+		p.syntaxErrorAt()
+	}
 	rhs, isRow := p.parseCExprEx()
 	if !isRow {
 		p.syntaxError(rstart)
+	}
+	if len(larg) != 2 {
+		p.ereport("base_yyparse", "wrong number of parameters on left side of OVERLAPS expression", lhsStart.Start)
 	}
 	rarg := rhs.GetRowExpr().Args
 	if len(rarg) != 2 {
@@ -687,6 +728,11 @@ func (p *parser) parseBExpr(minPrec int) *ast.Node {
 		p.next()
 		lhs = nAExpr(makeA_Expr(ast.A_Expr_Kind_AEXPR_OP, []*ast.Node{nStr(start.Str)}, nil, p.parseBExpr(precOp+1), start.Start))
 	case ast.Token_OPERATOR:
+		if !p.atOperatorDecoration() {
+			// unreserved_keyword: OPERATOR — a column, type or variable name.
+			lhs, _ = p.parseCExprEx()
+			break
+		}
 		name := p.parseQualOp()
 		lhs = nAExpr(makeA_Expr(ast.A_Expr_Kind_AEXPR_OP, name, nil, p.parseBExpr(precOp+1), start.Start))
 	default:
@@ -760,8 +806,9 @@ func (p *parser) parseBExpr(minPrec int) *ast.Node {
 				next = p.kindN(2)
 			}
 			if next != ast.Token_DISTINCT && next != ast.Token_DOCUMENT_P {
-				// IS NULL etc. are not part of b_expr; leave IS unconsumed.
-				return lhs
+				// IS NULL etc. are not part of b_expr, and nothing that
+				// follows one starts with IS.
+				p.syntaxError(p.peekN(1 + notOff))
 			}
 			lastLevel = precIs
 			p.next() // IS
@@ -795,6 +842,51 @@ func (p *parser) parseBExpr(minPrec int) *ast.Node {
 func (p *parser) bMathOpInfix(lhs *ast.Node, rhsPrec int) *ast.Node {
 	tok := p.next()
 	return nAExpr(makeSimpleA_Expr(ast.A_Expr_Kind_AEXPR_OP, mathOpName(tok), lhs, p.parseBExpr(rhsPrec), tok.Start))
+}
+
+// atInfixLabel reports whether the current token, one that otherwise continues
+// an a_expr, is instead the BareColLabel of target_el: a_expr BareColLabel.
+// Bison shifts it either way and decides by the token after it. The tokens
+// that can follow a target_el are all ones that cannot continue any of the
+// infix productions.
+//
+// lastLevel is parseAExprInfix's: a keyword that is nonassociative with the
+// operator before it is an error, even where it could be a label.
+func (p *parser) atInfixLabel(lastLevel int) bool {
+	switch p.kind() {
+	case ast.Token_AND, ast.Token_AT, ast.Token_COLLATE, ast.Token_OPERATOR, ast.Token_OR:
+	case ast.Token_IS:
+		if lastLevel == precIs {
+			return false
+		}
+	case ast.Token_BETWEEN, ast.Token_ILIKE, ast.Token_IN_P, ast.Token_LIKE, ast.Token_SIMILAR:
+		if lastLevel == precLike {
+			return false
+		}
+	default:
+		return false
+	}
+	switch p.kindN(1) {
+	case 0, ast.Token(';'), ast.Token(','), ast.Token(')'),
+		// SelectStmt clauses, and set operations on it
+		ast.Token_INTO, ast.Token_FROM, ast.Token_WHERE, ast.Token_GROUP_P,
+		ast.Token_HAVING, ast.Token_WINDOW, ast.Token_UNION,
+		ast.Token_INTERSECT, ast.Token_EXCEPT, ast.Token_ORDER,
+		ast.Token_LIMIT, ast.Token_OFFSET, ast.Token_FETCH, ast.Token_FOR,
+		// INSERT ... SELECT, CREATE TABLE AS, CREATE VIEW
+		ast.Token_ON, ast.Token_RETURNING, ast.Token_WITH, ast.Token_WITH_LA:
+		return true
+	}
+	return false
+}
+
+// atOperatorDecoration reports whether the current OPERATOR token starts
+// qual_Op's OPERATOR '(' any_operator ')'. OPERATOR is also an
+// unreserved_keyword, and the grammar tells the two apart by the next token:
+// '(' binds tighter than OPERATOR, so bison always shifts it and OPERATOR '('
+// is never a function call.
+func (p *parser) atOperatorDecoration() bool {
+	return p.kind() == ast.Token_OPERATOR && p.kindN(1) == ast.Token('(')
 }
 
 // parseQualOp is gram.y's qual_Op: Op | OPERATOR '(' any_operator ')'. The

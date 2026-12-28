@@ -1,6 +1,8 @@
 package parse
 
 import (
+	"slices"
+
 	"github.com/sqlc-dev/oliphant/ast"
 	"github.com/sqlc-dev/oliphant/internal/lexer"
 )
@@ -38,6 +40,17 @@ func isColIdToken(tok lexer.Token) bool {
 		return true
 	}
 	return false
+}
+
+// isColNameKeyword reports whether tok is a col_name_keyword. One can start a
+// func_name only as ColId indirection: alone, it is never a function name.
+func isColNameKeyword(tok lexer.Token) bool {
+	return tok.KeywordKind == ast.KeywordKind_COL_NAME_KEYWORD
+}
+
+// isTypeFuncNameKeyword reports whether tok is a type_func_name_keyword.
+func isTypeFuncNameKeyword(tok lexer.Token) bool {
+	return tok.KeywordKind == ast.KeywordKind_TYPE_FUNC_NAME_KEYWORD && !isLookaheadMergedToken(tok)
 }
 
 // isTypeFunctionNameToken:
@@ -149,6 +162,30 @@ func (p *parser) bareColLabel() string {
 	}
 	p.next()
 	return tok.Str
+}
+
+// haveIf consumes the IF of IF NOT EXISTS (next is NOT) or IF EXISTS (next is
+// EXISTS). IF is an unreserved_keyword, so on its own it is the object's name.
+func (p *parser) haveIf(next ast.Token) bool {
+	return p.kindN(1) == next && p.have(ast.Token_IF_P)
+}
+
+// syntaxErrorInPhrase reports the error for a phrase of several keywords that
+// matched no production. If its first word is one of firstWords, bison has
+// shifted it and the error is at the token after it.
+func (p *parser) syntaxErrorInPhrase(firstWords ...ast.Token) {
+	if slices.Contains(firstWords, p.kind()) {
+		p.next()
+	}
+	p.syntaxErrorAt()
+}
+
+// nameEndsAfter reports whether the current token is a complete object name in
+// a place where it could also be a keyword introducing one: what follows
+// either continues a qualified name or cannot start a name.
+func (p *parser) nameEndsAfter(follow ...ast.Token) bool {
+	next := p.kindN(1)
+	return next == ast.Token('.') || slices.Contains(follow, next)
 }
 
 // sconst consumes Sconst.

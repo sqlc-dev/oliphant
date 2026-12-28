@@ -65,7 +65,7 @@ func (p *parser) parseAlterFdwStmt(name string) *ast.Node {
 // SERVER consumed.
 func (p *parser) parseCreateForeignServerStmt() *ast.Node {
 	n := &ast.CreateForeignServerStmt{}
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_NOT) {
 		p.expect(ast.Token_NOT)
 		p.expect(ast.Token_EXISTS)
 		n.IfNotExists = true
@@ -110,7 +110,7 @@ func (p *parser) parseAlterForeignServerStmt(name string) *ast.Node {
 func (p *parser) parseCreateForeignTableStmt() *ast.Node {
 	n := &ast.CreateForeignTableStmt{}
 	base := &ast.CreateStmt{Oncommit: ast.OnCommitAction_ONCOMMIT_NOOP}
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_NOT) {
 		p.expect(ast.Token_NOT)
 		p.expect(ast.Token_EXISTS)
 		base.IfNotExists = true

@@ -123,7 +123,7 @@ func (p *parser) parseArgClass() (ast.FunctionParameterMode, bool) {
 func (p *parser) argNameFollowedByType() bool {
 	switch p.kindN(1) {
 	case ast.Token(','), ast.Token(')'), ast.Token('.'), ast.Token('%'),
-		ast.Token('('), ast.Token('['), ast.Token_DEFAULT, ast.Token('='),
+		ast.Token('('), ast.Token('['), ast.Token_ARRAY, ast.Token_DEFAULT, ast.Token('='),
 		ast.Token_ORDER, 0:
 		return false
 	}
@@ -148,7 +148,11 @@ func (p *parser) parseFunctionWithArgtypes() *ast.Node {
 	n := &ast.ObjectWithArgs{}
 	// func_name func_args, or a bare name/type_func_name_keyword/ColId
 	// indirection (args_unspecified).
-	n.Objname = p.parseFuncName(p.peek())
+	if isColNameKeyword(p.peek()) && p.kindN(1) != ast.Token('(') {
+		n.Objname = p.parseColIdIndirection()
+	} else {
+		n.Objname = p.parseFuncName(p.peek())
+	}
 	if p.kind() == ast.Token('(') {
 		params := p.parseFuncArgsParens()
 		n.Objargs = extractArgTypes(params)
@@ -157,6 +161,12 @@ func (p *parser) parseFunctionWithArgtypes() *ast.Node {
 		n.ArgsUnspecified = true
 	}
 	return nObjectWithArgs(n)
+}
+
+// parseColIdIndirection is the ColId and ColId indirection arms of
+// function_with_argtypes.
+func (p *parser) parseColIdIndirection() []*ast.Node {
+	return p.check_func_name(append([]*ast.Node{nStr(p.colId())}, p.parseOptIndirection()...))
 }
 
 // parseFuncArgsParens is gram.y's func_args: '(' [func_args_list] ')'.
@@ -241,7 +251,7 @@ func (p *parser) makeOrderedSetArgs(direct, ordered []*ast.Node, orderedLoc int3
 			!typeNamesEqual(lastd.ArgType, firsto.ArgType) {
 			p.ereport("makeOrderedSetArgs",
 				"an ordered-set aggregate with a VARIADIC direct argument must have one VARIADIC aggregated argument of the same data type",
-				firsto.ArgType.GetLocation())
+				firsto.Location)
 		}
 		ordered = nil
 	}
@@ -294,12 +304,15 @@ func (p *parser) parseOperArgtypes() []*ast.Node {
 	} else {
 		left = nTypeName(p.parseTypename())
 	}
-	if p.kind() == ast.Token(')') {
+	if p.kind() == ast.Token(')') && left != nil {
 		ctok := p.peek()
 		p.ereport("base_yyparse", "missing argument", ctok.Start)
 	}
 	p.expect(ast.Token(','))
 	if p.have(ast.Token_NONE) {
+		if left == nil {
+			p.syntaxError(p.toks[p.pos-1]) // only one side can be NONE
+		}
 		right = nil
 	} else {
 		right = nTypeName(p.parseTypename())
@@ -491,7 +504,7 @@ func nDropStmt(n *ast.DropStmt) *ast.Node {
 
 // parseDropIfExists consumes IF_P EXISTS if present.
 func (p *parser) parseDropIfExists() bool {
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_EXISTS) {
 		p.expect(ast.Token_EXISTS)
 		return true
 	}
@@ -561,26 +574,21 @@ func (p *parser) parseCommentOrLabelObject() (ast.ObjectType, *ast.Node) {
 		return ast.ObjectType_OBJECT_ROUTINE, p.parseFunctionWithArgtypes()
 	case ast.Token_OPERATOR:
 		p.next()
-		switch p.kind() {
-		case ast.Token_CLASS:
-			p.next()
+		if p.atOperatorClassOrFamily() {
+			objtype := ast.ObjectType_OBJECT_OPCLASS
+			if p.next().Kind == ast.Token_FAMILY {
+				objtype = ast.ObjectType_OBJECT_OPFAMILY
+			}
 			names := p.anyName()
 			p.expect(ast.Token_USING)
-			return ast.ObjectType_OBJECT_OPCLASS,
-				nList(append([]*ast.Node{nStr(p.name())}, names...))
-		case ast.Token_FAMILY:
-			p.next()
-			names := p.anyName()
-			p.expect(ast.Token_USING)
-			return ast.ObjectType_OBJECT_OPFAMILY,
-				nList(append([]*ast.Node{nStr(p.name())}, names...))
+			return objtype, nList(append([]*ast.Node{nStr(p.name())}, names...))
 		}
 		return ast.ObjectType_OBJECT_OPERATOR, p.parseOperatorWithArgtypes()
 	case ast.Token_CONSTRAINT:
 		p.next()
 		name := p.name()
 		p.expect(ast.Token_ON)
-		if p.have(ast.Token_DOMAIN_P) {
+		if !p.nameEndsAfter(ast.Token_IS) && p.have(ast.Token_DOMAIN_P) {
 			t := makeTypeNameFromNameList(p.anyName())
 			return ast.ObjectType_OBJECT_DOMCONSTRAINT,
 				nList([]*ast.Node{nTypeName(t), nStr(name)})
@@ -621,6 +629,7 @@ func (p *parser) parseCommentOrLabelObject() (ast.ObjectType, *ast.Node) {
 	if t, ok := p.tryObjectTypeName(); ok {
 		return t, nStr(p.name())
 	}
-	p.syntaxErrorAt()
+	p.syntaxErrorInPhrase(ast.Token_ACCESS, ast.Token_EVENT, ast.Token_FOREIGN,
+		ast.Token_MATERIALIZED, ast.Token_PROCEDURAL, ast.Token_TEXT_P)
 	return 0, nil
 }

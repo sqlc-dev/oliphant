@@ -12,9 +12,8 @@ import (
 func (p *parser) parseCreatePublicationStmt() *ast.Node {
 	n := &ast.CreatePublicationStmt{Pubname: p.name()}
 	if p.have(ast.Token_FOR) {
-		if p.kind() == ast.Token_ALL && p.kindN(1) == ast.Token_TABLES {
-			p.next()
-			p.next()
+		if p.have(ast.Token_ALL) {
+			p.expect(ast.Token_TABLES)
 			n.ForAllTables = true
 		} else {
 			n.Pubobjects = p.parsePubObjList()
@@ -69,7 +68,12 @@ func nPublicationObjSpec(n *ast.PublicationObjSpec) *ast.Node {
 // parsePublicationObjSpec is gram.y's PublicationObjSpec.
 func (p *parser) parsePublicationObjSpec() *ast.Node {
 	tok := p.peek()
-	switch tok.Kind {
+	kind := tok.Kind
+	if kind == ast.Token_TABLES && p.kindN(1) != ast.Token_IN_P {
+		// TABLES is an unreserved_keyword, so without IN it is the ColId.
+		kind = ast.Token_IDENT
+	}
+	switch kind {
 	case ast.Token_TABLE:
 		p.next()
 		n := &ast.PublicationObjSpec{

@@ -336,11 +336,9 @@ func (p *parser) parseToplevelStmt() *ast.Node {
 	case ast.Token_IMPORT_P:
 		return p.parseImportForeignSchemaStmt()
 	case ast.Token_SECURITY:
-		if p.kindN(1) == ast.Token_LABEL {
-			p.next()
-			p.next()
-			return p.parseSecLabelStmt()
-		}
+		p.next()
+		p.expect(ast.Token_LABEL)
+		return p.parseSecLabelStmt()
 	case ast.Token_REASSIGN:
 		// gram.y: ReassignOwnedStmt
 		p.next()

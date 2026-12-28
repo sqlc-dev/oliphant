@@ -44,7 +44,7 @@ func (p *parser) parseAlterTableStmt(objtype ast.ObjectType, relExpr, allowMoveA
 	}
 
 	n := &ast.AlterTableStmt{Objtype: objtype}
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_EXISTS) {
 		p.expect(ast.Token_EXISTS)
 		n.MissingOk = true
 	}
@@ -152,17 +152,14 @@ func (p *parser) parseAlterTableCmd() *ast.Node {
 
 	case ast.Token_ADD_P:
 		p.next()
-		switch p.kind() {
-		case ast.Token_CONSTRAINT, ast.Token_CHECK, ast.Token_NOT, ast.Token_UNIQUE,
-			ast.Token_PRIMARY, ast.Token_EXCLUDE, ast.Token_FOREIGN:
+		if p.startsTableConstraint() {
 			n := newAlterTableCmd(ast.AlterTableType_AT_AddConstraint)
 			n.Def = p.parseTableConstraint()
 			return nAlterTableCmd(n)
-		case ast.Token_COLUMN:
-			p.next()
 		}
+		p.have(ast.Token_COLUMN)
 		n := newAlterTableCmd(ast.AlterTableType_AT_AddColumn)
-		if p.have(ast.Token_IF_P) {
+		if p.haveIf(ast.Token_NOT) {
 			p.expect(ast.Token_NOT)
 			p.expect(ast.Token_EXISTS)
 			n.MissingOk = true
@@ -225,7 +222,7 @@ func (p *parser) parseAlterTableCmd() *ast.Node {
 		case ast.Token_CONSTRAINT:
 			p.next()
 			n := newAlterTableCmd(ast.AlterTableType_AT_DropConstraint)
-			if p.have(ast.Token_IF_P) {
+			if p.haveIf(ast.Token_EXISTS) {
 				p.expect(ast.Token_EXISTS)
 				n.MissingOk = true
 			}
@@ -236,7 +233,7 @@ func (p *parser) parseAlterTableCmd() *ast.Node {
 			p.next()
 		}
 		n := newAlterTableCmd(ast.AlterTableType_AT_DropColumn)
-		if p.have(ast.Token_IF_P) {
+		if p.haveIf(ast.Token_EXISTS) {
 			p.expect(ast.Token_EXISTS)
 			n.MissingOk = true
 		}
@@ -700,6 +697,10 @@ func (p *parser) parseAlterGenericOptions() []*ast.Node {
 
 // parseAlterGenericOptionElem is gram.y's alter_generic_option_elem.
 func (p *parser) parseAlterGenericOptionElem() *ast.Node {
+	if p.kindN(1) == ast.Token_SCONST {
+		// The action words are ColLabels too, so this one names the option.
+		return p.parseGenericOptionElem()
+	}
 	switch p.kind() {
 	case ast.Token_SET:
 		p.next()
@@ -831,7 +832,7 @@ func (p *parser) parseAlterTypeCmd() *ast.Node {
 		p.next()
 		p.expect(ast.Token_ATTRIBUTE)
 		n := newAlterTableCmd(ast.AlterTableType_AT_DropColumn)
-		if p.have(ast.Token_IF_P) {
+		if p.haveIf(ast.Token_EXISTS) {
 			p.expect(ast.Token_EXISTS)
 			n.MissingOk = true
 		}

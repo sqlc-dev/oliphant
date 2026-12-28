@@ -29,7 +29,7 @@ func (p *parser) parseCreatedbStmt() *ast.Node {
 // EXTENSION consumed.
 func (p *parser) parseCreateExtensionStmt() *ast.Node {
 	n := &ast.CreateExtensionStmt{}
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_NOT) {
 		p.expect(ast.Token_NOT)
 		p.expect(ast.Token_EXISTS)
 		n.IfNotExists = true
@@ -119,8 +119,7 @@ func (p *parser) parseExtensionMemberObject() (ast.ObjectType, *ast.Node) {
 		return ast.ObjectType_OBJECT_ROUTINE, p.parseFunctionWithArgtypes()
 	case ast.Token_OPERATOR:
 		p.next()
-		switch p.kind() {
-		case ast.Token_CLASS, ast.Token_FAMILY:
+		if p.atOperatorClassOrFamily() {
 			objtype := ast.ObjectType_OBJECT_OPCLASS
 			if p.next().Kind == ast.Token_FAMILY {
 				objtype = ast.ObjectType_OBJECT_OPFAMILY
