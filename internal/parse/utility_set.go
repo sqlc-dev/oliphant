@@ -52,11 +52,8 @@ func (p *parser) parseVariableSetStmt() *ast.Node {
 // CURRENT paths, or a qualified name continuing with '.').
 func (p *parser) varNameContinues(n int) bool {
 	switch p.kindN(n) {
-	case ast.Token_TO, ast.Token('='), ast.Token('.'):
+	case ast.Token_TO, ast.Token('='), ast.Token('.'), ast.Token_FROM:
 		return true
-	case ast.Token_FROM:
-		// var_name FROM CURRENT_P
-		return p.kindN(n+1) == ast.Token_CURRENT_P
 	}
 	return false
 }

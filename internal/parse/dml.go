@@ -197,6 +197,7 @@ func (p *parser) parseIndexElem() *ast.Node {
 		el.Expr = expr
 		return nIndexElem(el)
 	}
+	p.rejectTypeFuncName()
 	name := p.colId()
 	el := p.parseIndexElemOptions()
 	el.Name = name

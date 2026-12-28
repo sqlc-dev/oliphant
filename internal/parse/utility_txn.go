@@ -71,7 +71,9 @@ func (p *parser) parseTransactionStmt() *ast.Node {
 		p.parseOptTransaction()
 		if p.have(ast.Token_TO) {
 			n.Kind = ast.TransactionStmtKind_TRANS_STMT_ROLLBACK_TO
-			p.have(ast.Token_SAVEPOINT)
+			if isColIdToken(p.peekN(1)) {
+				p.have(ast.Token_SAVEPOINT) // else it is the savepoint's name
+			}
 			stok := p.peek()
 			n.SavepointName = p.colId()
 			n.Location = stok.Start
@@ -86,7 +88,9 @@ func (p *parser) parseTransactionStmt() *ast.Node {
 		n.Location = stok.Start
 	case ast.Token_RELEASE:
 		n.Kind = ast.TransactionStmtKind_TRANS_STMT_RELEASE
-		p.have(ast.Token_SAVEPOINT)
+		if isColIdToken(p.peekN(1)) {
+			p.have(ast.Token_SAVEPOINT) // else it is the savepoint's name
+		}
 		stok := p.peek()
 		n.SavepointName = p.colId()
 		n.Location = stok.Start

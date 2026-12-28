@@ -103,6 +103,7 @@ func (p *parser) parseKeywordTypename(constForm bool) *ast.TypeName {
 		if p.have(ast.Token('(')) {
 			ptok := p.peek()
 			prec := p.iconst()
+			p.expect(ast.Token(')'))
 			switch {
 			case prec < 1:
 				p.ereport("base_yyparse", "precision for type float must be at least 1 bit", ptok.Start)
@@ -113,7 +114,6 @@ func (p *parser) parseKeywordTypename(constForm bool) *ast.TypeName {
 			default:
 				p.ereport("base_yyparse", "precision for type float must be less than 54 bits", ptok.Start)
 			}
-			p.expect(ast.Token(')'))
 		} else {
 			t = SystemTypeName("float8")
 		}

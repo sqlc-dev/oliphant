@@ -149,6 +149,7 @@ func (p *parser) parseRoleElem(create bool) *ast.Node {
 	case ast.Token_UNENCRYPTED:
 		p.next()
 		p.expect(ast.Token_PASSWORD)
+		p.expect(ast.Token_SCONST)
 		p.ereport("base_yyparse", "UNENCRYPTED PASSWORD is no longer supported", tok.Start)
 	case ast.Token_INHERIT:
 		p.next()
@@ -279,7 +280,7 @@ func (p *parser) parseAlterGroupStmtRest(role *ast.RoleSpec) *ast.Node {
 // consumed.
 func (p *parser) parseDropRoleStmt() *ast.Node {
 	n := &ast.DropRoleStmt{}
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_EXISTS) {
 		p.expect(ast.Token_EXISTS)
 		n.MissingOk = true
 	}
@@ -291,7 +292,7 @@ func (p *parser) parseDropRoleStmt() *ast.Node {
 // consumed.
 func (p *parser) parseCreateSchemaStmt() *ast.Node {
 	n := &ast.CreateSchemaStmt{}
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_NOT) {
 		p.expect(ast.Token_NOT)
 		p.expect(ast.Token_EXISTS)
 		n.IfNotExists = true

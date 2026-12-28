@@ -215,14 +215,14 @@ func makeParamRefCast(number, location int32, typename *ast.TypeName) *ast.Node 
 // gram.y: doNegate
 func doNegate(n *ast.Node, location int32) *ast.Node {
 	if con := asAConst(n); con != nil {
+		// report the constant's location as that of the '-' sign, also for
+		// the constants that are not folded below
+		con.Location = location
 		if iv, ok := con.Val.(*ast.A_Const_Ival); ok {
-			// report the constant's location as that of the '-' sign
-			con.Location = location
 			iv.Ival.Ival = -iv.Ival.Ival
 			return n
 		}
 		if fv, ok := con.Val.(*ast.A_Const_Fval); ok {
-			con.Location = location
 			doNegateFloat(fv.Fval)
 			return n
 		}

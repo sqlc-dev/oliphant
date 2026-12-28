@@ -31,10 +31,13 @@ func (p *parser) parsePrivilege() *ast.Node {
 		p.next()
 		n.PrivName = "create"
 	case ast.Token_ALTER:
-		p.next()
-		p.expect(ast.Token_SYSTEM_P)
-		n.PrivName = "alter system"
-		return nAccessPriv(n)
+		if p.kindN(1) == ast.Token_SYSTEM_P {
+			p.next()
+			p.next()
+			n.PrivName = "alter system"
+			return nAccessPriv(n)
+		}
+		n.PrivName = p.colId()
 	default:
 		n.PrivName = p.colId()
 	}
@@ -64,6 +67,9 @@ func (p *parser) parsePrivileges() []*ast.Node {
 			p.expect(ast.Token(')'))
 			return []*ast.Node{nAccessPriv(n)}
 		}
+		if p.kind() != ast.Token_ON {
+			p.syntaxErrorAt() // ALL is no role name
+		}
 		return nil
 	}
 	return p.parsePrivilegeList()
@@ -72,6 +78,11 @@ func (p *parser) parsePrivileges() []*ast.Node {
 // parsePrivilegeTarget is gram.y's privilege_target.
 func (p *parser) parsePrivilegeTarget() (ast.GrantTargetType, ast.ObjectType, []*ast.Node) {
 	obj := ast.GrantTargetType_ACL_TARGET_OBJECT
+	if isColIdToken(p.peek()) && p.nameEndsAfter(ast.Token(','), ast.Token_TO, ast.Token_FROM) {
+		// The object types are nearly all unreserved_keywords, so this one is
+		// the name of a table.
+		return obj, ast.ObjectType_OBJECT_TABLE, p.parseQualifiedNameList()
+	}
 	switch p.kind() {
 	case ast.Token_TABLE:
 		p.next()
@@ -211,8 +222,7 @@ func (p *parser) parseGrantStmt() *ast.Node {
 		GranteeRoles: p.parseRoleList(),
 		Behavior:     ast.DropBehavior_DROP_RESTRICT,
 	}
-	if p.kind() == ast.Token_WITH || p.kind() == ast.Token_WITH_LA {
-		p.next()
+	if p.have(ast.Token_WITH) {
 		// grant_role_opt_list
 		for {
 			otok := p.peek()
@@ -244,9 +254,8 @@ func (p *parser) parseRevokeStmt() *ast.Node {
 
 	// REVOKE GRANT OPTION FOR ... is always the GrantStmt form; REVOKE
 	// ColId OPTION FOR ... is the role form with an option DefElem.
-	if p.kind() == ast.Token_GRANT && p.kindN(1) == ast.Token_OPTION {
-		p.next()
-		p.next()
+	if p.have(ast.Token_GRANT) {
+		p.expect(ast.Token_OPTION)
 		p.expect(ast.Token_FOR)
 		n := &ast.GrantStmt{GrantOption: true, Privileges: p.parsePrivileges()}
 		p.expect(ast.Token_ON)

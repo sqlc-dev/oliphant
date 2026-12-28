@@ -39,9 +39,9 @@ func (p *parser) parseCreateFunctionStmt(replace bool) *ast.Node {
 	n.Parameters = p.parseFuncArgsWithDefaults()
 	if !n.IsProcedure && p.kind() == ast.Token_RETURNS && p.kindN(1) != ast.Token_NULL_P {
 		p.next()
-		if p.kind() == ast.Token_TABLE && p.kindN(1) == ast.Token('(') {
+		if p.kind() == ast.Token_TABLE {
 			ttok := p.next()
-			p.next()
+			p.expect(ast.Token('('))
 			// table_func_column_list
 			var cols []*ast.Node
 			cols = append(cols, p.parseTableFuncColumn())

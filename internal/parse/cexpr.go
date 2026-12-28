@@ -302,6 +302,13 @@ func (p *parser) parseFuncOrColumnRef() *ast.Node {
 	}
 
 	if allNames {
+		if len(indirection) == 0 && isColNameKeyword(tok) {
+			// A lone col_name_keyword is not a func_name, only a columnref.
+			switch p.kind() {
+			case ast.Token('('), ast.Token_SCONST, ast.Token_PARAM:
+				p.syntaxErrorAt()
+			}
+		}
 		switch p.kind() {
 		case ast.Token('('):
 			name := append([]*ast.Node{nStr(tok.Str)}, indirection...)
@@ -334,10 +341,17 @@ func (p *parser) looksLikeSelectAhead() bool {
 	for p.kindN(i) == ast.Token('(') {
 		i++
 	}
-	switch p.kindN(i) {
-	case ast.Token_SELECT, ast.Token_VALUES, ast.Token_TABLE,
-		ast.Token_WITH, ast.Token_WITH_LA:
+	return p.startsSelectAt(i)
+}
+
+// startsSelectAt reports whether the token n ahead begins a SelectStmt.
+// VALUES is a col_name_keyword, so it needs its '(' to be a values_clause.
+func (p *parser) startsSelectAt(n int) bool {
+	switch p.kindN(n) {
+	case ast.Token_SELECT, ast.Token_TABLE, ast.Token_WITH, ast.Token_WITH_LA:
 		return true
+	case ast.Token_VALUES:
+		return p.kindN(n+1) == ast.Token('(')
 	}
 	return false
 }
@@ -346,11 +360,22 @@ func (p *parser) looksLikeSelectAhead() bool {
 // LALR keeps the sub-select and parenthesized-expression paths alive
 // simultaneously; recursive descent reproduces that with bounded
 // backtracking. The trial is only attempted when the parenthesized content
-// can begin a select, and its parse error wins if it got past the point
-// where the two paths diverge (the select keyword itself).
+// can begin a select. The innermost '(' has no second path, so an error inside
+// the select is always reported from there.
 func (p *parser) trySelectWithParens() (*ast.Node, bool) {
+	sel, err := p.trySelectOrErr()
+	return sel, sel != nil && err == nil
+}
+
+// trySelectOrErr is trySelectWithParens, but it returns the error that ruled
+// the select out. Without a select or an error, nothing was tried.
+func (p *parser) trySelectOrErr() (*ast.Node, *lexer.Error) {
 	if !p.looksLikeSelectAhead() {
-		return nil, false
+		return nil, nil
+	}
+	if p.kindN(1) != ast.Token('(') {
+		// Only a select can follow this '(', so there is no other path to try.
+		return p.parseSelectWithParens(), nil
 	}
 	mark := p.mark()
 	var sel *ast.Node
@@ -358,10 +383,10 @@ func (p *parser) trySelectWithParens() (*ast.Node, bool) {
 		sel = p.parseSelectWithParens()
 	})
 	if err == nil {
-		return sel, true
+		return sel, nil
 	}
 	p.reset(mark)
-	return nil, false
+	return nil, err
 }
 
 // mustSelectWithParens parses select_with_parens, reporting the inner error

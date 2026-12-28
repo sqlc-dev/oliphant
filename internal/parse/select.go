@@ -211,7 +211,7 @@ func (p *parser) startsTargetEl() bool {
 		ast.Token_WHERE, ast.Token_GROUP_P, ast.Token_HAVING, ast.Token_WINDOW,
 		ast.Token_ORDER, ast.Token_LIMIT, ast.Token_OFFSET, ast.Token_FETCH,
 		ast.Token_FOR, ast.Token_UNION, ast.Token_INTERSECT, ast.Token_EXCEPT,
-		ast.Token_RETURNING:
+		ast.Token_RETURNING, ast.Token_ON, ast.Token_WITH:
 		return false
 	}
 	return true
@@ -267,7 +267,8 @@ func (p *parser) parseValuesClause() *ast.Node {
 func (p *parser) parseWithClause() *ast.WithClause {
 	tok := p.next() // WITH or WITH_LA
 	w := &ast.WithClause{Location: tok.Start}
-	if tok.Kind == ast.Token_WITH && p.have(ast.Token_RECURSIVE) {
+	if tok.Kind == ast.Token_WITH && p.kindN(1) != ast.Token_AS && p.kindN(1) != ast.Token('(') &&
+		p.have(ast.Token_RECURSIVE) {
 		w.Recursive = true
 	}
 	w.Ctes = []*ast.Node{p.parseCommonTableExpr()}
@@ -420,29 +421,29 @@ func (p *parser) parseAexprConst() *ast.Node {
 func (p *parser) parseIntoClauseRest() *ast.IntoClause {
 	into := &ast.IntoClause{OnCommit: ast.OnCommitAction_ONCOMMIT_NOOP}
 	persistence := "p"
+	// The words before the name are unreserved_keywords (except TABLE), so each
+	// can also be the name itself.
+	atName := func(n int) bool { return p.kindN(n) == ast.Token_TABLE || isColIdToken(p.peekN(n)) }
 	switch p.kind() {
 	case ast.Token_TEMPORARY, ast.Token_TEMP:
-		p.next()
-		p.have(ast.Token_TABLE)
-		persistence = "t"
-	case ast.Token_LOCAL:
-		p.next()
-		if !p.have(ast.Token_TEMPORARY) {
-			p.expect(ast.Token_TEMP)
+		if atName(1) {
+			p.next()
+			p.have(ast.Token_TABLE)
+			persistence = "t"
 		}
-		p.have(ast.Token_TABLE)
-		persistence = "t"
-	case ast.Token_GLOBAL:
-		p.next()
-		if !p.have(ast.Token_TEMPORARY) {
-			p.expect(ast.Token_TEMP)
+	case ast.Token_LOCAL, ast.Token_GLOBAL:
+		if next := p.kindN(1); next == ast.Token_TEMPORARY || next == ast.Token_TEMP {
+			p.next()
+			p.next()
+			p.have(ast.Token_TABLE)
+			persistence = "t"
 		}
-		p.have(ast.Token_TABLE)
-		persistence = "t"
 	case ast.Token_UNLOGGED:
-		p.next()
-		p.have(ast.Token_TABLE)
-		persistence = "u"
+		if atName(1) {
+			p.next()
+			p.have(ast.Token_TABLE)
+			persistence = "u"
+		}
 	case ast.Token_TABLE:
 		p.next()
 	}
@@ -567,26 +568,37 @@ func (p *parser) parseTableRefAtom() *ast.Node {
 	switch p.kind() {
 	case ast.Token('('):
 		// select_with_parens or '(' joined_table ')'
-		if sel, ok := p.trySelectWithParens(); ok {
+		sel, selErr := p.trySelectOrErr()
+		if sel != nil {
 			// table_ref: select_with_parens opt_alias_clause
 			rs := &ast.RangeSubselect{Subquery: sel}
 			rs.Alias = p.parseOptAliasClause()
 			return nRangeSubselect(rs)
 		}
-		p.next()
-		inner := p.parseTableRef()
-		p.expect(ast.Token(')'))
-		if j, ok := inner.Node.(*ast.Node_JoinExpr); ok {
-			// table_ref: '(' joined_table ')' alias_clause
-			if alias, ok := p.parseAliasClauseOpt(); ok {
-				j.JoinExpr.Alias = alias
+		var inner *ast.Node
+		err := p.try(func() {
+			p.next()
+			inner = p.parseTableRef()
+			if inner.GetJoinExpr() == nil {
+				// '(' joined_table ')' is the only production, so bison
+				// rejects any other table_ref at the ')'.
+				p.syntaxErrorAt()
 			}
-			return inner
+			p.expect(ast.Token(')'))
+		})
+		if err != nil {
+			// Bison follows both readings at once, so its error is the one
+			// that got further.
+			if selErr != nil && selErr.Cursorpos > err.Cursorpos {
+				err = selErr
+			}
+			panic(bail{err})
 		}
-		// A parenthesized non-join table_ref is only valid as joined_table
-		// '(' joined_table ')' — bison rejects it at the ')'.
-		p.syntaxErrorAt()
-		return nil
+		// table_ref: '(' joined_table ')' alias_clause
+		if alias, ok := p.parseAliasClauseOpt(); ok {
+			inner.GetJoinExpr().Alias = alias
+		}
+		return inner
 
 	case ast.Token_XMLTABLE:
 		if p.kindN(1) == ast.Token('(') {
@@ -612,17 +624,17 @@ func (p *parser) parseTableRefAtom() *ast.Node {
 			rs := &ast.RangeSubselect{Lateral: true, Subquery: sel}
 			rs.Alias = p.parseOptAliasClause()
 			return nRangeSubselect(rs)
-		case p.kind() == ast.Token_XMLTABLE:
+		case p.kind() == ast.Token_XMLTABLE && p.kindN(1) == ast.Token('('):
 			xt := p.parseXmlTable()
 			xt.GetRangeTableFunc().Lateral = true
 			xt.GetRangeTableFunc().Alias = p.parseOptAliasClause()
 			return xt
-		case p.kind() == ast.Token_JSON_TABLE:
+		case p.kind() == ast.Token_JSON_TABLE && p.kindN(1) == ast.Token('('):
 			jt := p.parseJsonTable()
 			jt.GetJsonTable().Lateral = true
 			jt.GetJsonTable().Alias = p.parseOptAliasClause()
 			return jt
-		case p.kind() == ast.Token_ROWS:
+		case p.kind() == ast.Token_ROWS && p.kindN(1) == ast.Token_FROM:
 			rf := p.parseRowsFrom()
 			rf.Lateral = true
 			p.parseFuncAliasClause(rf)
@@ -654,7 +666,18 @@ func (p *parser) parseTableRefAtom() *ast.Node {
 		p.parseFuncAliasClause(fn)
 		return nRangeFunction(fn)
 	}
+	p.rejectTypeFuncName()
 	return p.finishRelationTableRef(p.parseRelationExprVar())
+}
+
+// rejectTypeFuncName is for places that take a ColId or a function call, once
+// the call is ruled out. Bison shifts a type_func_name_keyword as the function
+// name there, so the error is at the token after it.
+func (p *parser) rejectTypeFuncName() {
+	if isTypeFuncNameKeyword(p.peek()) {
+		p.next()
+		p.syntaxErrorAt()
+	}
 }
 
 // finishRelationTableRef attaches opt_alias_clause and tablesample_clause.
@@ -684,7 +707,7 @@ func (p *parser) finishRelationTableRef(rel *ast.RangeVar) *ast.Node {
 	return nRangeVar(rel)
 }
 
-// parseFuncName parses func_name for contexts outside c_expr (TABLESAMPLE).
+// parseFuncName is gram.y's func_name: type_function_name | ColId indirection.
 func (p *parser) parseFuncName(tok lexer.Token) []*ast.Node {
 	if !isColIdToken(tok) {
 		name := p.typeFunctionName()
@@ -694,6 +717,8 @@ func (p *parser) parseFuncName(tok lexer.Token) []*ast.Node {
 	names := []*ast.Node{nStr(tok.Str)}
 	if ind := p.parseOptIndirection(); ind != nil {
 		names = p.check_func_name(append(names, ind...))
+	} else if isColNameKeyword(tok) {
+		p.syntaxErrorAt()
 	}
 	return names
 }
@@ -714,7 +739,9 @@ func (p *parser) startsFunctionCallAhead() bool {
 		return true
 	case ast.Token_COLLATION:
 		// COLLATION FOR '(' a_expr ')'
-		return p.kindN(1) == ast.Token_FOR
+		if p.kindN(1) == ast.Token_FOR {
+			return true
+		}
 	}
 	if !isColIdToken(tok) && !isTypeFunctionNameToken(tok) {
 		return false
@@ -752,8 +779,10 @@ func (p *parser) parseFuncTableFunc() *ast.RangeFunction {
 // parseFuncExprWindowless is gram.y's func_expr_windowless.
 func (p *parser) parseFuncExprWindowless() *ast.Node {
 	tok := p.peek()
-	if n := p.parseFuncExprKeyword(tok); n != nil {
-		return n
+	if !startsConstTypename(tok.Kind) {
+		if n := p.parseFuncExprKeyword(tok); n != nil {
+			return n
+		}
 	}
 	// func_application without decorations.
 	name := p.parseFuncName(tok)
@@ -1200,10 +1229,7 @@ func (p *parser) parseSelectLimit() *selectLimit {
 			seenOffset = true
 			sl.offsetLoc = otok.Start
 			// select_offset_value: a_expr | select_fetch_first_value row_or_rows
-			sl.limitOffset = p.parseAExpr(0)
-			if p.kind() == ast.Token_ROW || p.kind() == ast.Token_ROWS {
-				p.next()
-			}
+			sl.limitOffset = p.parseOffsetValue()
 			if sl.limitOption == ast.LimitOption_LIMIT_OPTION_UNDEFINED {
 				sl.limitOption = ast.LimitOption_LIMIT_OPTION_COUNT
 			}
@@ -1240,6 +1266,25 @@ func (p *parser) parseSelectLimit() *selectLimit {
 			return sl
 		}
 	}
+}
+
+// parseOffsetValue is gram.y's select_offset_value and the row_or_rows form.
+func (p *parser) parseOffsetValue() *ast.Node {
+	if k := p.kind(); k == ast.Token('+') || k == ast.Token('-') {
+		// select_fetch_first_value: '+' I_or_F_const | '-' I_or_F_const
+		if c := p.kindN(1); c == ast.Token_ICONST || c == ast.Token_FCONST {
+			if r := p.kindN(2); r == ast.Token_ROW || r == ast.Token_ROWS {
+				n := p.parseFetchFirstValue()
+				p.next()
+				return n
+			}
+		}
+	}
+	n, isCExpr := p.parseCOrAExpr()
+	if isCExpr && !p.have(ast.Token_ROW) {
+		p.have(ast.Token_ROWS)
+	}
+	return n
 }
 
 // parseFetchFirstValue is gram.y's select_fetch_first_value.

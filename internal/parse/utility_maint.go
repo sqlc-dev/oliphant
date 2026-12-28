@@ -200,7 +200,7 @@ func (p *parser) parseExplainableStmt() *ast.Node {
 		}
 		p.expect(ast.Token_TABLE)
 		ifNotExists := false
-		if p.have(ast.Token_IF_P) {
+		if p.haveIf(ast.Token_NOT) {
 			p.expect(ast.Token_NOT)
 			p.expect(ast.Token_EXISTS)
 			ifNotExists = true

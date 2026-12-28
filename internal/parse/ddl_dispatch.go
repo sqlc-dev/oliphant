@@ -8,6 +8,13 @@ import (
 	"github.com/sqlc-dev/oliphant/ast"
 )
 
+// atUserMapping reports whether USER MAPPING [IF [NOT] EXISTS] FOR starts
+// here. MAPPING is an unreserved_keyword, so otherwise it names the user.
+func (p *parser) atUserMapping() bool {
+	return p.kind() == ast.Token_USER && p.kindN(1) == ast.Token_MAPPING &&
+		(p.kindN(2) == ast.Token_FOR || p.kindN(2) == ast.Token_IF_P)
+}
+
 // parseCreateDispatch routes a statement beginning with CREATE. The CREATE
 // token is not yet consumed.
 func (p *parser) parseCreateDispatch() *ast.Node {
@@ -16,7 +23,7 @@ func (p *parser) parseCreateDispatch() *ast.Node {
 	case ast.Token_ROLE:
 		return p.parseCreateRoleStmt(ast.RoleStmtType_ROLESTMT_ROLE)
 	case ast.Token_USER:
-		if p.kindN(1) == ast.Token_MAPPING {
+		if p.atUserMapping() {
 			p.next()
 			p.next()
 			return p.parseCreateUserMappingStmt()
@@ -87,7 +94,7 @@ func (p *parser) parseCreateDispatch() *ast.Node {
 		// gram.y: DefineStmt COLLATION arms
 		p.next()
 		n := &ast.DefineStmt{Kind: ast.ObjectType_OBJECT_COLLATION}
-		if p.have(ast.Token_IF_P) {
+		if p.haveIf(ast.Token_NOT) {
 			p.expect(ast.Token_NOT)
 			p.expect(ast.Token_EXISTS)
 			n.IfNotExists = true
@@ -165,7 +172,9 @@ func (p *parser) parseCreateDispatch() *ast.Node {
 	if stmt := p.parseCreateStmtFamily(false); stmt != nil {
 		return stmt
 	}
-	p.syntaxErrorAt()
+	p.syntaxErrorInPhrase(ast.Token_ACCESS, ast.Token_CONSTRAINT, ast.Token_DEFAULT,
+		ast.Token_EVENT, ast.Token_FOREIGN, ast.Token_OR,
+		ast.Token_RECURSIVE, ast.Token_TEXT_P, ast.Token_UNIQUE)
 	return nil
 }
 
@@ -252,7 +261,7 @@ func (p *parser) parseCreateOrReplace(schemaElt bool) *ast.Node {
 		p.next()
 		return p.parseCreateTransformStmt(true)
 	}
-	p.syntaxErrorAt()
+	p.syntaxErrorInPhrase(ast.Token_CONSTRAINT, ast.Token_RECURSIVE)
 	return nil
 }
 
@@ -277,7 +286,7 @@ func (p *parser) parseOptTempHeadedCreate(schemaElt bool) *ast.Node {
 			return p.parseCreateMatViewStmt(persistence)
 		}
 	}
-	p.syntaxErrorAt()
+	p.syntaxErrorInPhrase(ast.Token_RECURSIVE)
 	return nil
 }
 
@@ -323,7 +332,7 @@ func (p *parser) parseDropDispatch() *ast.Node {
 		p.next()
 		return p.parseDropRoleStmt()
 	case ast.Token_USER:
-		if p.kindN(1) == ast.Token_MAPPING {
+		if p.atUserMapping() {
 			// gram.y: DropUserMappingStmt
 			p.next()
 			p.next()
@@ -393,8 +402,7 @@ func (p *parser) parseDropDispatch() *ast.Node {
 
 	case ast.Token_OPERATOR:
 		p.next()
-		switch p.kind() {
-		case ast.Token_CLASS, ast.Token_FAMILY:
+		if p.atOperatorClassOrFamily() {
 			// gram.y: DropOpClassStmt / DropOpFamilyStmt
 			objtype := ast.ObjectType_OBJECT_OPCLASS
 			if p.next().Kind == ast.Token_FAMILY {
@@ -511,7 +519,8 @@ func (p *parser) parseDropDispatch() *ast.Node {
 		n.Behavior = p.parseOptDropBehavior()
 		return nDropStmt(n)
 	}
-	p.syntaxErrorAt()
+	p.syntaxErrorInPhrase(ast.Token_ACCESS, ast.Token_EVENT, ast.Token_FOREIGN,
+		ast.Token_MATERIALIZED, ast.Token_PROCEDURAL, ast.Token_TEXT_P)
 	return nil
 }
 

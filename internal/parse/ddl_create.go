@@ -29,7 +29,7 @@ func nColumnDef(n *ast.ColumnDef) *ast.Node {
 func (p *parser) parseCreateTableOrAs(persistence string) *ast.Node {
 	p.expect(ast.Token_TABLE)
 	ifNotExists := false
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_NOT) {
 		p.expect(ast.Token_NOT)
 		p.expect(ast.Token_EXISTS)
 		ifNotExists = true
@@ -219,20 +219,12 @@ func (p *parser) finishCreateTableAs(into *ast.IntoClause, ifNotExists bool) *as
 
 // parseOptWithData is gram.y's opt_with_data.
 func (p *parser) parseOptWithData() bool {
-	if p.kind() == ast.Token_WITH {
-		switch {
-		case p.kindN(1) == ast.Token_DATA_P:
-			p.next()
-			p.next()
-			return true
-		case p.kindN(1) == ast.Token_NO && p.kindN(2) == ast.Token_DATA_P:
-			p.next()
-			p.next()
-			p.next()
-			return false
-		}
+	if !p.have(ast.Token_WITH) {
+		return true
 	}
-	return true
+	withData := !p.have(ast.Token_NO)
+	p.expect(ast.Token_DATA_P)
+	return withData
 }
 
 // parseTableElementList is gram.y's TableElementList.
@@ -247,14 +239,27 @@ func (p *parser) parseTableElementList() []*ast.Node {
 // parseTableElement is gram.y's TableElement: columnDef | TableLikeClause |
 // TableConstraint.
 func (p *parser) parseTableElement() *ast.Node {
-	switch p.kind() {
-	case ast.Token_LIKE:
+	if p.kind() == ast.Token_LIKE {
 		return p.parseTableLikeClause()
-	case ast.Token_CONSTRAINT, ast.Token_CHECK, ast.Token_NOT, ast.Token_UNIQUE,
-		ast.Token_PRIMARY, ast.Token_EXCLUDE, ast.Token_FOREIGN:
+	}
+	if p.startsTableConstraint() {
 		return p.parseTableConstraint()
 	}
 	return p.parseColumnDef()
+}
+
+// startsTableConstraint reports whether a TableConstraint starts here rather
+// than a column. EXCLUDE is an unreserved_keyword, so it needs the start of
+// access_method_clause '(' after it.
+func (p *parser) startsTableConstraint() bool {
+	switch p.kind() {
+	case ast.Token_CONSTRAINT, ast.Token_CHECK, ast.Token_NOT, ast.Token_UNIQUE,
+		ast.Token_PRIMARY, ast.Token_FOREIGN:
+		return true
+	case ast.Token_EXCLUDE:
+		return p.kindN(1) == ast.Token('(') || p.kindN(1) == ast.Token_USING
+	}
+	return false
 }
 
 // parseTypedTableElementList is gram.y's TypedTableElementList.
@@ -269,9 +274,7 @@ func (p *parser) parseTypedTableElementList() []*ast.Node {
 // parseTypedTableElement is gram.y's TypedTableElement: columnOptions |
 // TableConstraint.
 func (p *parser) parseTypedTableElement() *ast.Node {
-	switch p.kind() {
-	case ast.Token_CONSTRAINT, ast.Token_CHECK, ast.Token_NOT, ast.Token_UNIQUE,
-		ast.Token_PRIMARY, ast.Token_EXCLUDE, ast.Token_FOREIGN:
+	if p.startsTableConstraint() {
 		return p.parseTableConstraint()
 	}
 	// gram.y: columnOptions: ColId [WITH OPTIONS] ColQualList
@@ -625,9 +628,11 @@ func (p *parser) parseKeyActions() (string, string, []*ast.Node) {
 	upd, del := "a", "a" // FKCONSTR_ACTION_NOACTION
 	var delCols []*ast.Node
 	haveUpd, haveDel := false, false
-	for p.kind() == ast.Token_ON &&
-		(p.kindN(1) == ast.Token_UPDATE || p.kindN(1) == ast.Token_DELETE_P) {
+	for p.kind() == ast.Token_ON {
 		ontok := p.next()
+		if p.kind() != ast.Token_UPDATE && p.kind() != ast.Token_DELETE_P {
+			p.syntaxErrorAt()
+		}
 		isUpd := p.next().Kind == ast.Token_UPDATE
 		action, cols := p.parseKeyAction()
 		if isUpd {
@@ -800,7 +805,8 @@ func (p *parser) parseConstraintAttributeSpec() (int, int32) {
 				p.next()
 				bit = casNotEnforced
 			default:
-				return spec, loc
+				// Nothing after the spec starts with NOT, so bison shifts it.
+				p.syntaxError(p.peekN(1))
 			}
 		case ast.Token_DEFERRABLE:
 			p.next()
@@ -940,8 +946,7 @@ func (p *parser) parseConstraintElem() *ast.Constraint {
 	case ast.Token_UNIQUE:
 		p.next()
 		n.Contype = ast.ConstrType_CONSTR_UNIQUE
-		if p.kind() == ast.Token_USING && p.kindN(1) == ast.Token_INDEX &&
-			p.kindN(2) != ast.Token_TABLESPACE {
+		if p.kind() == ast.Token_USING && p.kindN(1) == ast.Token_INDEX {
 			// gram.y: UNIQUE ExistingIndex
 			p.next()
 			p.next()
@@ -964,8 +969,7 @@ func (p *parser) parseConstraintElem() *ast.Constraint {
 		p.next()
 		p.expect(ast.Token_KEY)
 		n.Contype = ast.ConstrType_CONSTR_PRIMARY
-		if p.kind() == ast.Token_USING && p.kindN(1) == ast.Token_INDEX &&
-			p.kindN(2) != ast.Token_TABLESPACE {
+		if p.kind() == ast.Token_USING && p.kindN(1) == ast.Token_INDEX {
 			p.next()
 			p.next()
 			n.Indexname = p.name()
@@ -1137,6 +1141,7 @@ func (p *parser) parsePartElem() *ast.Node {
 	case p.startsFunctionCallAhead():
 		n.Expr = p.parseFuncExprWindowless()
 	default:
+		p.rejectTypeFuncName()
 		n.Name = p.colId()
 	}
 	if p.have(ast.Token_COLLATE) {
@@ -1252,11 +1257,10 @@ func strEqualsFold(a, b string) bool {
 //
 //	OPTIONS '(' generic_option_list ')' | empty
 func (p *parser) parseCreateGenericOptions() []*ast.Node {
-	if p.kind() != ast.Token_OPTIONS || p.kindN(1) != ast.Token('(') {
+	if !p.have(ast.Token_OPTIONS) {
 		return nil
 	}
-	p.next()
-	p.next()
+	p.expect(ast.Token('('))
 	list := []*ast.Node{p.parseGenericOptionElem()}
 	for p.have(ast.Token(',')) {
 		list = append(list, p.parseGenericOptionElem())
@@ -1280,7 +1284,7 @@ func (p *parser) parseGenericOptionElem() *ast.Node {
 func (p *parser) parseCreateSeqStmt(persistence string) *ast.Node {
 	p.expect(ast.Token_SEQUENCE)
 	n := &ast.CreateSeqStmt{}
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_NOT) {
 		p.expect(ast.Token_NOT)
 		p.expect(ast.Token_EXISTS)
 		n.IfNotExists = true
@@ -1409,27 +1413,15 @@ func (p *parser) parseViewStmt(replace bool, persistence string) *ast.Node {
 	query := p.parseSelectStmt()
 	// opt_check_option
 	n.WithCheckOption = ast.ViewCheckOption_NO_CHECK_OPTION
-	if p.kind() == ast.Token_WITH || p.kind() == ast.Token_WITH_LA {
-		ctok := p.peekN(1)
-		switch ctok.Kind {
-		case ast.Token_CHECK:
-			p.next()
-			p.next()
-			p.expect(ast.Token_OPTION)
-			n.WithCheckOption = ast.ViewCheckOption_CASCADED_CHECK_OPTION
-		case ast.Token_CASCADED:
-			p.next()
-			p.next()
-			p.expect(ast.Token_CHECK)
-			p.expect(ast.Token_OPTION)
-			n.WithCheckOption = ast.ViewCheckOption_CASCADED_CHECK_OPTION
-		case ast.Token_LOCAL:
-			p.next()
-			p.next()
-			p.expect(ast.Token_CHECK)
-			p.expect(ast.Token_OPTION)
+	if p.have(ast.Token_WITH) {
+		n.WithCheckOption = ast.ViewCheckOption_CASCADED_CHECK_OPTION
+		if p.have(ast.Token_LOCAL) {
 			n.WithCheckOption = ast.ViewCheckOption_LOCAL_CHECK_OPTION
+		} else {
+			p.have(ast.Token_CASCADED)
 		}
+		p.expect(ast.Token_CHECK)
+		p.expect(ast.Token_OPTION)
 	}
 	if recursive {
 		if n.WithCheckOption != ast.ViewCheckOption_NO_CHECK_OPTION {
@@ -1485,7 +1477,7 @@ func (p *parser) parseIndexStmt() *ast.Node {
 	n.Unique = p.have(ast.Token_UNIQUE)
 	p.expect(ast.Token_INDEX)
 	n.Concurrent = p.have(ast.Token_CONCURRENTLY)
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_NOT) {
 		p.expect(ast.Token_NOT)
 		p.expect(ast.Token_EXISTS)
 		n.IfNotExists = true
@@ -1531,7 +1523,7 @@ func (p *parser) parseCreateMatViewStmt(persistence string) *ast.Node {
 	ctas := &ast.CreateTableAsStmt{
 		Objtype: ast.ObjectType_OBJECT_MATVIEW,
 	}
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_NOT) {
 		p.expect(ast.Token_NOT)
 		p.expect(ast.Token_EXISTS)
 		ctas.IfNotExists = true

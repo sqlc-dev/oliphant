@@ -53,7 +53,11 @@ func (p *parser) parseCreateAggregateStmt(replace bool) *ast.Node {
 // parseCreateOperatorStmt handles CREATE OPERATOR: the DefineStmt arm plus
 // the CLASS/FAMILY statements; CREATE OPERATOR consumed.
 func (p *parser) parseCreateOperatorStmt() *ast.Node {
-	switch p.kind() {
+	kind := p.kind()
+	if !p.atOperatorClassOrFamily() {
+		kind = 0
+	}
+	switch kind {
 	case ast.Token_CLASS:
 		// gram.y: CreateOpClassStmt
 		p.next()
@@ -85,6 +89,17 @@ func (p *parser) parseCreateOperatorStmt() *ast.Node {
 		Definition: p.parseDefinition(),
 	}
 	return nDefineStmt(n)
+}
+
+// atOperatorClassOrFamily reports whether CLASS or FAMILY, after OPERATOR, is
+// the object type. Both are unreserved_keywords, so before a '.' they are the
+// schema in any_operator.
+func (p *parser) atOperatorClassOrFamily() bool {
+	switch p.kind() {
+	case ast.Token_CLASS, ast.Token_FAMILY:
+		return p.kindN(1) != ast.Token('.')
+	}
+	return false
 }
 
 // parseCreateTypeStmt is gram.y's DefineStmt TYPE_P arms; CREATE TYPE_P
@@ -245,7 +260,7 @@ func (p *parser) parseAlterOpFamilyStmtImpl(opfamilyname []*ast.Node, amname str
 // consumed.
 func (p *parser) parseCreateStatsStmt() *ast.Node {
 	n := &ast.CreateStatsStmt{}
-	if p.have(ast.Token_IF_P) {
+	if p.haveIf(ast.Token_NOT) {
 		p.expect(ast.Token_NOT)
 		p.expect(ast.Token_EXISTS)
 		n.IfNotExists = true
@@ -278,6 +293,7 @@ func (p *parser) parseStatsParam() *ast.Node {
 	case p.startsFunctionCallAhead():
 		n.Expr = p.parseFuncExprWindowless()
 	default:
+		p.rejectTypeFuncName()
 		n.Name = p.colId()
 	}
 	return &ast.Node{Node: &ast.Node_StatsElem{StatsElem: n}}
