@@ -119,12 +119,13 @@ func (p *parser) parseArgClass() (ast.FunctionParameterMode, bool) {
 
 // argNameFollowedByType reports whether the token after the current one
 // continues a func_arg (so the current token is a param_name rather than
-// the argument's type).
+// the argument's type). PRECISION cannot begin a func_type, so it always
+// belongs to DOUBLE_P PRECISION (gram.y: Numeric).
 func (p *parser) argNameFollowedByType() bool {
 	switch p.kindN(1) {
 	case ast.Token(','), ast.Token(')'), ast.Token('.'), ast.Token('%'),
 		ast.Token('('), ast.Token('['), ast.Token_ARRAY, ast.Token_DEFAULT, ast.Token('='),
-		ast.Token_ORDER, 0:
+		ast.Token_ORDER, ast.Token_PRECISION, 0:
 		return false
 	}
 	return true
